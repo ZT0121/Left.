@@ -144,7 +144,7 @@ jobs:
           ')
           echo "Detected send-reminders verify_jwt=${VERIFY_JWT}"
           if [ "${VERIFY_JWT}" = "true" ]; then
-            npx -y supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}"
+            npx -y supabase functions deploy send-reminders --remote="${SUPABASE_PROJECT_REF}" --yes
           else
-            npx -y supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}" --no-verify-jwt
+            npx -y supabase functions deploy send-reminders --remote="${SUPABASE_PROJECT_REF}" --no-verify-jwt --yes
           fi
