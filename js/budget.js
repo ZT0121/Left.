@@ -119,25 +119,66 @@
       && tx.payment_method === "cash"
       && toNumber(tx.gross_amount || tx.amount) > 0
     );
-    const used = new Set();
-    return (subscriptions || [])
+    const dueSubs = (subscriptions || [])
       .filter((row) => isSubscriptionDueInMonth(row, currentMonth))
       .filter((row) => (row.payment_method || "cash") !== "credit_card")
-      .filter((sub) => {
-        const subAmount = toNumber(sub.amount);
-        if (subAmount <= 0) return false;
-        const matchIndex = candidates.findIndex((tx, index) => {
-          if (used.has(index)) return false;
-          if (toNumber(tx.gross_amount || tx.amount) !== subAmount) return false;
-          if (sub.account_id) return tx.account_id === sub.account_id;
-          return !tx.account_id;
-        });
-        if (matchIndex !== -1) {
-          used.add(matchIndex);
-          return false;
-        }
-        return true;
+      .filter((row) => toNumber(row.amount) > 0);
+    const normalizeLabel = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+    const titleMatches = (a, b) => {
+      const left = normalizeLabel(a);
+      const right = normalizeLabel(b);
+      if (left.length < 2 || right.length < 2) return false;
+      return left.includes(right) || right.includes(left);
+    };
+    const expectedDateFor = (sub) => {
+      const day = Number(sub.charge_day);
+      if (!day || !currentMonth) return "";
+      const [year, month] = String(currentMonth).split("-").map(Number);
+      if (!year || !month) return "";
+      const lastDay = new Date(year, month, 0).getDate();
+      return `${currentMonth}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+    };
+    const daysApart = (leftDate, rightDate) => {
+      if (!leftDate || !rightDate) return Infinity;
+      return Math.abs(Math.round((parseDate(leftDate) - parseDate(rightDate)) / DAY_MS));
+    };
+    const accountMatches = (sub, tx) => (sub.account_id ? tx.account_id === sub.account_id : !tx.account_id);
+    const used = new Set();
+    const matched = new Set();
+
+    // Pass 1: exact amount matches take priority.
+    dueSubs.forEach((sub, subIndex) => {
+      const subAmount = toNumber(sub.amount);
+      const matchIndex = candidates.findIndex((tx, index) => (
+        !used.has(index)
+        && accountMatches(sub, tx)
+        && toNumber(tx.gross_amount || tx.amount) === subAmount
+      ));
+      if (matchIndex !== -1) {
+        used.add(matchIndex);
+        matched.add(subIndex);
+      }
+    });
+
+    // Pass 2: allow small fee/FX spread (<= 3% or $15) when date or title matches.
+    dueSubs.forEach((sub, subIndex) => {
+      if (matched.has(subIndex)) return;
+      const subAmount = toNumber(sub.amount);
+      const tolerance = Math.max(15, Math.round(subAmount * 0.03));
+      const expectedDate = expectedDateFor(sub);
+      const matchIndex = candidates.findIndex((tx, index) => {
+        if (used.has(index) || !accountMatches(sub, tx)) return false;
+        const txAmount = toNumber(tx.gross_amount || tx.amount);
+        if (Math.abs(txAmount - subAmount) > tolerance) return false;
+        return daysApart(tx.date, expectedDate) <= 3 || titleMatches(tx.title, sub.title);
       });
+      if (matchIndex !== -1) {
+        used.add(matchIndex);
+        matched.add(subIndex);
+      }
+    });
+
+    return dueSubs.filter((_, index) => !matched.has(index));
   }
 
   function createInstallmentSchedule(plan) {

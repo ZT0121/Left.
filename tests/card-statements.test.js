@@ -237,6 +237,17 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   // Prior statement month (Nov -> closes 2026-12-10) is not affected by Dec 16/20 charges (close 2027-01-10).
   const novRows = subCtx.getSubscriptionCardEstimateRows().filter(r => r.id.endsWith(':2026-11'));
   assert.equal(novRows.length, 2);
+
+  // Foreign-fee tolerance: 700 subscription matches a 690 invoice near charge_day, but not an unrelated 695 dinner far away.
+  subCtx.state.subscriptions = [
+    { id: 'fx', title: 'AI 訂閱', amount: 700, charge_day: 15, payment_method: 'credit_card', credit_card_id: 'cathay', is_active: true }
+  ];
+  subCtx.state.cardCharges = [
+    { source_type: 'general', card_id: 'cathay', charge_date: '2026-12-25', title: '火鍋晚餐', amount: 695, status: 'pending' }
+  ];
+  assert.equal(subCtx.getSubscriptionCardEstimateRows().filter(r => r.id === 'subscription:fx:2026-12').length, 1);
+  subCtx.state.cardCharges.push({ source_type: 'general', card_id: 'cathay', charge_date: '2026-12-16', title: '電子發票', amount: 690, status: 'pending' });
+  assert.equal(subCtx.getSubscriptionCardEstimateRows().filter(r => r.id === 'subscription:fx:2026-12').length, 0);
   console.log('credit-card subscription deduplication checks passed');
 }
 

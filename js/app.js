@@ -269,12 +269,12 @@
       .filter((charge) => (charge.source_type === "general" || charge.source_type === "advance") && charge.card_id && charge.charge_date)
       .map((charge) => ({
         card_id: charge.card_id,
+        charge_date: charge.charge_date,
+        title: charge.title || "",
         statement_month: getCardClosingDate(charge.card_id, charge.charge_date).slice(0, 7),
         amount: toNumber(charge.amount)
       }));
-    const usedChargeIndices = new Set();
-
-    return state.subscriptions
+    const estimates = state.subscriptions
       .filter((row) => row.payment_method === "credit_card" && row.credit_card_id)
       .flatMap((row) => chargeMonths
         .filter((chargeMonth) => isSubscriptionDueInMonth(row, chargeMonth))
@@ -292,21 +292,55 @@
             created_at: row.created_at || chargeDate
           };
         })
-        .filter((estimate) => estimate.charge_date.startsWith(month) || estimate.due_date >= `${month}-01`)
-        .filter((estimate) => {
-          const statementMonth = getCardClosingDate(estimate.card_id, estimate.charge_date).slice(0, 7);
-          const matchIndex = realCardCharges.findIndex((charge, index) => (
-            !usedChargeIndices.has(index)
-            && charge.card_id === estimate.card_id
-            && charge.statement_month === statementMonth
-            && charge.amount === estimate.amount
-          ));
-          if (matchIndex !== -1) {
-            usedChargeIndices.add(matchIndex);
-            return false;
-          }
-          return true;
-        }));
+        .filter((estimate) => estimate.charge_date.startsWith(month) || estimate.due_date >= `${month}-01`));
+
+    const normalizeLabel = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+    const titleMatches = (a, b) => {
+      const left = normalizeLabel(a);
+      const right = normalizeLabel(b);
+      if (left.length < 2 || right.length < 2) return false;
+      return left.includes(right) || right.includes(left);
+    };
+    const daysApart = (leftDate, rightDate) => {
+      if (!leftDate || !rightDate) return Infinity;
+      return Math.abs(Math.round((parseLocalDate(leftDate) - parseLocalDate(rightDate)) / 86400000));
+    };
+    const usedChargeIndices = new Set();
+    const matchedEstimateIndices = new Set();
+
+    // Pass 1: exact amount matches take priority.
+    estimates.forEach((estimate, estIndex) => {
+      const statementMonth = getCardClosingDate(estimate.card_id, estimate.charge_date).slice(0, 7);
+      const matchIndex = realCardCharges.findIndex((charge, index) => (
+        !usedChargeIndices.has(index)
+        && charge.card_id === estimate.card_id
+        && charge.statement_month === statementMonth
+        && charge.amount === estimate.amount
+      ));
+      if (matchIndex !== -1) {
+        usedChargeIndices.add(matchIndex);
+        matchedEstimateIndices.add(estIndex);
+      }
+    });
+
+    // Pass 2: allow small fee/FX spread (<= 3% or $15) when charge date is near charge_day or title matches.
+    estimates.forEach((estimate, estIndex) => {
+      if (matchedEstimateIndices.has(estIndex)) return;
+      const statementMonth = getCardClosingDate(estimate.card_id, estimate.charge_date).slice(0, 7);
+      const tolerance = Math.max(15, Math.round(estimate.amount * 0.03));
+      const matchIndex = realCardCharges.findIndex((charge, index) => {
+        if (usedChargeIndices.has(index)) return false;
+        if (charge.card_id !== estimate.card_id || charge.statement_month !== statementMonth) return false;
+        if (Math.abs(charge.amount - estimate.amount) > tolerance) return false;
+        return daysApart(charge.charge_date, estimate.charge_date) <= 3 || titleMatches(charge.title, estimate.title);
+      });
+      if (matchIndex !== -1) {
+        usedChargeIndices.add(matchIndex);
+        matchedEstimateIndices.add(estIndex);
+      }
+    });
+
+    return estimates.filter((_, index) => !matchedEstimateIndices.has(index));
   }
 
   function getInstallmentStatementSchedule(plan) {
