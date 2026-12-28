@@ -126,11 +126,6 @@ jobs:
           });
           EOF
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          version: latest
-
       - name: Deploy send-reminders Edge Function
         run: |
           VERIFY_JWT=$(node -e '
@@ -149,7 +144,7 @@ jobs:
           ')
           echo "Detected send-reminders verify_jwt=${VERIFY_JWT}"
           if [ "${VERIFY_JWT}" = "true" ]; then
-            supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}"
+            npx -y supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}"
           else
-            supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}" --no-verify-jwt
+            npx -y supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}" --no-verify-jwt
           fi
