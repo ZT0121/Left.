@@ -1,16 +1,63 @@
 "use strict";
-window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, currentMonth, refresh, ledgerRows }) {
+window.LeftInvoiceUI = function ({
+  state, client, $, money, escapeHtml: esc, currentMonth, refresh, ledgerRows, cardDisplayName, applyInvoicePayment
+}) {
   const I = window.LeftInvoices;
   const labels = { new: "新增", existing: "已存在", pending: "待確認", changed: "異動", invalid: "無法解析" };
-  const file = $("invoiceFile"), stamp = $("invoiceStamp");
+  const file = $("invoiceFile"), fileLabel = $("invoiceFileLabel"), stamp = $("invoiceStamp");
   const preview = $("invoicePreview"), rows = $("invoiceRows"), summary = $("invoiceSummary");
   const confirm = $("invoiceConfirm"), month = $("invoiceMonth"), stats = $("invoiceStats");
   const message = $("invoiceMessage");
+  const importMethod = $("invoiceImportPaymentMethod");
+  const importCardLabel = $("invoiceImportCardLabel"), importCardSelect = $("invoiceImportCardSelect");
+  const importAccountLabel = $("invoiceImportAccountLabel"), importAccountSelect = $("invoiceImportAccountSelect");
   let entries = [], parsed, ledger, owner, busy = false;
   const price = n => n == null ? "金額未明" : Number.isInteger(n) ? money(n) : "$" + n;
   const line = (name, value) => `<div class="invoice-line"><span>${esc(name)}</span><strong>${esc(value)}</strong></div>`;
+  const badge = (type, text) => `<span class="invoice-badge invoice-badge-${esc(type)}">${esc(text)}</span>`;
   const range = r => r.from ? r.from + " ～ " + r.to : "無有效日期";
   const outcome = r => `新增 ${r.added}、連結 ${r.linked}、更新 ${r.changed}、已存在 ${r.existing}、略過 ${r.skipped}`;
+
+  function activeCards() {
+    return (state.creditCards || []).filter(c => c.is_active !== false);
+  }
+
+  function activeAccounts() {
+    return (state.accounts || []).filter(a => a.is_active !== false);
+  }
+
+  function cardOptions(selected = "") {
+    const cards = activeCards();
+    if (!cards.length) return '<option value="">尚未建立信用卡</option>';
+    return cards.map(c => `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(cardDisplayName ? cardDisplayName(c) : c.name)}</option>`).join("");
+  }
+
+  function accountOptions(selected = "") {
+    const accounts = activeAccounts();
+    return ['<option value="">不指定帳戶</option>', ...accounts.map(a =>
+      `<option value="${esc(a.id)}" ${a.id === selected ? "selected" : ""}>${esc(a.name)}</option>`)].join("");
+  }
+
+  function syncImportPaymentControls() {
+    if (!importMethod) return;
+    const prevCard = importCardSelect?.value || "";
+    const prevAccount = importAccountSelect?.value || "";
+    if (importCardSelect) importCardSelect.innerHTML = cardOptions(prevCard);
+    if (importAccountSelect) importAccountSelect.innerHTML = accountOptions(prevAccount);
+    const mode = importMethod.value;
+    if (importCardLabel) importCardLabel.hidden = mode !== "credit_card";
+    if (importAccountLabel) importAccountLabel.hidden = mode !== "cash";
+  }
+
+  function paymentTag(t) {
+    if (t.payment_method === "unknown") return badge("pending", "付款方式未知");
+    if (t.payment_method === "credit_card") {
+      const card = (state.creditCards || []).find(c => c.id === t.credit_card_id);
+      return badge("existing", card ? (cardDisplayName ? cardDisplayName(card) : card.name) : "信用卡");
+    }
+    const account = (state.accounts || []).find(a => a.id === t.account_id);
+    return badge("existing", account ? account.name : "現金／轉帳");
+  }
 
   function detail(inv) {
     return inv.items.map(i => `
@@ -24,17 +71,58 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
 
   function renderStats() {
     const { invoices, total, unknown } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
+    const unknownInvoices = invoices.filter(t => t.payment_method === "unknown" && Number(t.amount) > 0);
+    const batchBox = unknownInvoices.length ? `
+      <div class="invoice-batch-box" data-batch-box>
+        <div class="invoice-batch-header">
+          <strong>批次指定付款方式（${unknownInvoices.length} 筆未知）</strong>
+          <label class="invoice-check"><input type="checkbox" data-batch-all checked>全選</label>
+        </div>
+        <div class="form-grid">
+          <label class="full-width">付款方式
+            <select data-batch-method>
+              <option value="credit_card">信用卡</option>
+              <option value="cash">現金／轉帳</option>
+            </select>
+          </label>
+          <label class="full-width" data-batch-card-wrap>刷哪張信用卡
+            <select data-batch-card>${cardOptions()}</select>
+          </label>
+          <label class="full-width" data-batch-account-wrap hidden>扣款帳戶（選填）
+            <select data-batch-account>${accountOptions()}</select>
+          </label>
+        </div>
+        <button type="button" class="primary-button full-width" data-batch-apply>套用至已勾選（${unknownInvoices.length} 筆）</button>
+      </div>` : "";
     stats.innerHTML = line("當月總支出", money(total)) +
       `<p class="record-meta">按記帳日統計，代墊只計自己負擔的部分。</p>
-      ${unknown ? `<p class="record-meta">含付款方式未知 ${money(unknown)}，已計入支出，尚未扣帳戶或增加卡費。可到「所有紀錄」編輯付款方式。</p>` : ""}
+      ${unknown ? `<p class="record-meta">含付款方式未知 ${money(unknown)}，已計入支出，尚未扣帳戶或增加卡費。</p>` : ""}
+      ${batchBox}
       <h3>本月發票 · ${invoices.length} 張</h3>` +
       invoices.map(t => {
         const inv = t.invoice_data;
-        return `<details data-saved="${esc(t.id)}"><summary>${esc(t.title)} · ${price(inv.amount)}${inv.voided ? " 已作廢" : ""}</summary>
+        const canBatch = t.payment_method === "unknown" && Number(t.amount) > 0;
+        return `<details class="invoice-card" data-saved="${esc(t.id)}"><summary>
+          ${canBatch ? `<input type="checkbox" class="invoice-batch-check" data-batch-tx="${esc(t.id)}" checked aria-label="選取 ${esc(t.title)}">` : ""}
+          ${inv.voided ? badge("invalid", "已作廢") : paymentTag(t)}
+          <span class="invoice-card-title">${esc(t.title)}</span>
+          <strong class="invoice-card-amount">${price(inv.amount)}</strong>
+        </summary>
           <p class="record-meta">${esc(inv.date)} · ${esc(inv.seller)} · ${esc(inv.number)} · ${esc(inv.status)} · 入帳 ${money(t.amount)}</p>
           ${detail(inv)}
         </details>`;
       }).join("");
+  }
+
+  function updateBatchButton() {
+    const btn = stats.querySelector("[data-batch-apply]");
+    if (!btn) return;
+    const boxes = [...stats.querySelectorAll("[data-batch-tx]")];
+    const checked = boxes.filter(b => b.checked).length;
+    btn.textContent = `套用至已勾選（${checked} 筆）`;
+    btn.disabled = checked === 0;
+    const allBox = stats.querySelector("[data-batch-all]");
+    if (allBox) allBox.checked = boxes.length > 0 && checked === boxes.length;
   }
 
   function reset() {
@@ -44,6 +132,7 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     entries = [];
     parsed = ledger = null;
     message.textContent = "";
+    if (fileLabel) fileLabel.textContent = "選擇財政部電子發票明細 CSV";
   }
 
   function render() {
@@ -52,6 +141,7 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
       owner = state.user.id;
       month.value = currentMonth();
     }
+    syncImportPaymentControls();
     const last = state.settings?.last_invoice_import;
     $("invoiceLast").textContent = last
       ? "上次成功匯入 " + new Date(last.at).toLocaleString("zh-TW") + " · " + range(last) + " · " + outcome(last)
@@ -61,11 +151,13 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
 
   function card(e, n) {
     const inv = e.inv;
-    if (e.reason) return `<p class="invoice-warning">${labels[e.type]} · ${esc(e.reason)} · ${price(e.amount)}</p>`;
+    if (e.reason) {
+      return `<div class="invoice-card invoice-card-warning">${badge(e.type, labels[e.type])}<span>${esc(e.reason)}</span><strong>${price(e.amount)}</strong></div>`;
+    }
     const old = e.row?.invoice_data;
     const preserve = e.row && (e.row.kind !== "expense" || Number(e.row.gross_amount) !== old.amount);
-    return `<details data-entry="${n}">
-      <summary>${labels[e.type]} · <span data-note>${esc(e.title)}</span> · ${price(inv.amount)} <small></small></summary>
+    return `<details class="invoice-card" data-entry="${n}">
+      <summary>${badge(e.type, labels[e.type])}<span class="invoice-card-title" data-note>${esc(e.title)}</span><strong class="invoice-card-amount">${price(inv.amount)}</strong><small></small></summary>
       <p class="record-meta">${esc(inv.date)} · ${esc(inv.seller)} · ${esc(inv.number)} · ${esc(inv.status)} · 折讓 ${esc(inv.allowance)}</p>
       ${e.needsNet ? `<label>請核對折讓後實付額（原總額 ${money(inv.total)}）
         <input type="number" min="0" max="${inv.total}" step="1" data-net value="${inv.amount ?? ""}"></label>` : ""}
@@ -125,8 +217,8 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     const user = owner;
     try {
       await work(user);
-    } catch {
-      message.textContent = "無法確認寫入結果，請重新整理後再選檔比對。重試不會重複入帳。";
+    } catch (err) {
+      message.textContent = err?.message || "無法確認寫入結果，請重新整理後再選檔比對。重試不會重複入帳。";
     } finally {
       busy = false;
       file.disabled = preview.inert = stats.inert = false;
@@ -138,6 +230,7 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     file.value = "";
     reset();
     if (!selected) return;
+    if (fileLabel) fileLabel.textContent = "已選擇：" + selected.name;
     message.textContent = "正在核對發票與帳本…";
     try {
       parsed = I.parse(new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer()));
@@ -154,10 +247,12 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     }
     ledger = result.data;
     message.textContent = "";
+    syncImportPaymentControls();
     plan();
   }));
   stamp.addEventListener("change", plan);
   month.addEventListener("change", renderStats);
+  importMethod?.addEventListener("change", syncImportPaymentControls);
   rows.addEventListener("change", ({ target }) => {
     const el = target.closest("[data-entry]");
     if (!el) return;
@@ -180,9 +275,57 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     updateSummary();
   });
 
+  stats.addEventListener("click", (event) => {
+    if (event.target.matches("[data-batch-tx]")) {
+      event.stopPropagation();
+      return;
+    }
+    if (!event.target.matches("[data-batch-apply]")) return;
+    run(async user => {
+      if (user !== state.user?.id || !applyInvoicePayment) return;
+      const method = stats.querySelector("[data-batch-method]")?.value;
+      const cardId = stats.querySelector("[data-batch-card]")?.value || null;
+      const accountId = stats.querySelector("[data-batch-account]")?.value || null;
+      if (method === "credit_card" && !cardId) {
+        message.textContent = "請先到「信用卡與帳單」建立信用卡，才能指定為信用卡付款。";
+        return;
+      }
+      const ids = new Set([...stats.querySelectorAll("[data-batch-tx]:checked")].map(el => el.dataset.batchTx));
+      const targets = state.accountBalanceTransactions.filter(t => ids.has(t.id));
+      if (!targets.length) return;
+      message.textContent = `正在批次指定 ${targets.length} 筆付款方式…`;
+      await applyInvoicePayment(targets, { method, cardId, accountId });
+      await refresh();
+      message.textContent = `已批次更新 ${targets.length} 筆發票的付款方式。`;
+    });
+  });
+
+  stats.addEventListener("change", ({ target }) => {
+    if (target.matches("[data-batch-method]")) {
+      const mode = target.value;
+      const cardWrap = stats.querySelector("[data-batch-card-wrap]");
+      const accWrap = stats.querySelector("[data-batch-account-wrap]");
+      if (cardWrap) cardWrap.hidden = mode !== "credit_card";
+      if (accWrap) accWrap.hidden = mode !== "cash";
+    }
+    if (target.matches("[data-batch-all]")) {
+      stats.querySelectorAll("[data-batch-tx]").forEach(box => { box.checked = target.checked; });
+      updateBatchButton();
+    }
+    if (target.matches("[data-batch-tx]")) updateBatchButton();
+  });
+
   confirm.addEventListener("click", () => run(async user => {
     if (user !== state.user?.id || confirm.disabled) return;
+    const method = importMethod?.value || "unknown";
+    const cardId = importCardSelect?.value || null;
+    const accountId = importAccountSelect?.value || null;
+    if (method === "credit_card" && !cardId) {
+      message.textContent = "請先建立信用卡，或將預設付款方式改為「保持付款方式未知」。";
+      return;
+    }
     const ops = entries.map(I.operation).filter(Boolean);
+    const insertedKeys = new Set(ops.filter(o => o.action === "insert" && o.invoice.amount > 0).map(o => o.invoice.key));
     const existing = entries.filter(e => e.type === "existing").length;
     const skipped = entries.length - existing - ops.filter(o => o.action !== "touch").length;
     const report = { from: parsed.from, to: parsed.to, existing, skipped };
@@ -192,11 +335,23 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
       message.textContent = "匯入未完成。請確認已套用資料庫更新，重新選檔比對後再試。";
       return;
     }
+    let paymentNote = "";
+    if (method !== "unknown" && insertedKeys.size && applyInvoicePayment) {
+      message.textContent = "正在套用預設付款方式…";
+      const latest = await ledgerRows("transactions");
+      if (!latest.error && latest.data) {
+        const targets = latest.data.filter(t => t.invoice_data && insertedKeys.has(t.invoice_data.key) && t.payment_method === "unknown");
+        if (targets.length) {
+          await applyInvoicePayment(targets, { method, cardId, accountId });
+          paymentNote = `，已套用付款方式 ${targets.length} 筆`;
+        }
+      }
+    }
     month.value = parsed.to.slice(0, 7);
     reset();
     try {
       await refresh();
-      message.textContent = "比對完成 · " + outcome(data) + (skipped ? "。略過項目可重新選檔處理。" : "");
+      message.textContent = "比對完成 · " + outcome(data) + paymentNote + (skipped ? "。略過項目可重新選檔處理。" : "");
     } catch {
       message.textContent = "資料庫已寫入，但畫面更新失敗，請重新整理。";
     }

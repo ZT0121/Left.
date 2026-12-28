@@ -1488,13 +1488,106 @@ dialog::backdrop {
 #invoicePanel p, #invoicePanel label, #invoicePanel button {
   margin-block: 10px;
 }
-#invoicePanel details, .invoice-month, #invoiceSummary {
+.invoice-upload-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  border: 1px dashed var(--primary);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--primary-dark);
+  text-align: center;
+  cursor: pointer;
+}
+.invoice-batch-box {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+}
+.invoice-batch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.invoice-batch-header .invoice-check {
+  margin: 0;
+  font-size: 0.85rem;
+}
+#invoicePanel .invoice-month, #invoiceSummary {
   border-top: 1px solid var(--line);
   padding-block: 10px;
 }
+.invoice-card {
+  margin-block: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+}
+.invoice-card-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-color: rgba(143, 79, 72, 0.35);
+  background: #fdf6f5;
+  color: var(--bad);
+}
 #invoicePanel summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   cursor: pointer;
-  line-height: 1.65;
+  line-height: 1.5;
+  list-style: none;
+}
+#invoicePanel summary::-webkit-details-marker {
+  display: none;
+}
+.invoice-card-title {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.invoice-card-amount {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.invoice-batch-check {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.invoice-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.invoice-badge-new {
+  background: #eaf3ec;
+  color: #2f5d3e;
+}
+.invoice-badge-pending, .invoice-badge-changed {
+  background: #f7efe3;
+  color: #8b5a2b;
+}
+.invoice-badge-existing {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.invoice-badge-invalid {
+  background: #f9e8e6;
+  color: var(--bad);
 }
 #invoicePanel small, .invoice-warning {
   color: var(--bad);
@@ -1514,12 +1607,65 @@ dialog::backdrop {
   font-size: .9rem;
   padding-block: 6px;
 }
-.invoice-line select {
-  flex: 0 0 7rem;
-}
 #invoiceConfirm {
   width: 100%;
 }
 #invoicePanel .invoice-month {
   margin-top: 18px;
+}
+.record-date-group {
+  display: grid;
+  gap: 8px;
+}
+.record-date-group + .record-date-group {
+  margin-top: 14px;
+}
+.record-date-heading {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+}
+.record-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.record-title-row .record-title {
+  margin: 0;
+}
+.record-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.record-badge-expense {
+  background: var(--surface-soft);
+  color: var(--primary-dark);
+}
+.record-badge-advance {
+  background: #f4eee9;
+  color: var(--accent);
+}
+.record-badge-income {
+  background: #eaf3ec;
+  color: #2f5d3e;
+}
+.record-badge-reimbursement {
+  background: #eef2f6;
+  color: #4a607a;
+}
+.record-badge-transfer {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.record-badge-unknown {
+  background: #f7efe3;
+  color: #8b5a2b;
 }

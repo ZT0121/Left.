@@ -1260,7 +1260,7 @@ begin
       and doc->>'stamp' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$'
       and net >= 0 and trunc(net) = net and jsonb_array_length(doc->'items') > 0
       and (case when (doc->>'voided')::boolean then net = 0 else
-        net <= (select sum((i->>'amount')::numeric) from jsonb_array_elements(doc->'items') i) end), false)
+        net <= round((select sum((i->>'amount')::numeric) from jsonb_array_elements(doc->'items') i)) end), false)
     then raise exception 'Invalid invoice'; end if;
 
     if action_name in ('insert','link') and exists (

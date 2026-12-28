@@ -12,12 +12,14 @@ test("invoice migration, access, replay, manual links and rollback", { skip: !PG
     await db.exec("create role authenticated; create role service_role; create role anon; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$select current_setting('test.uid')::uuid$$; grant usage on schema auth to authenticated;");
     const full = fs.readFileSync("schema.sql", "utf8").replace("create extension if not exists pgcrypto;", "");
     const migration = fs.readFileSync("supabase/migrations/20261228053004_invoice_import.sql", "utf8").trim();
-    assert.ok(full.trim().endsWith(migration));
+    const rounding = fs.readFileSync("supabase/migrations/20261228082500_invoice_rounding.sql", "utf8").trim();
+    assert.ok(full.trim().endsWith(rounding.replace(/^--.*\r?\n/, "").trim()));
     await db.exec(full.split("-- Electronic invoices")[0]);
     const u = "11111111-1111-1111-1111-111111111111", other = "22222222-2222-2222-2222-222222222222";
     await db.exec("insert into auth.users values ('" + u + "'),('" + other + "'); insert into public.user_settings(user_id) select id from auth.users; insert into public.budget_cycles(id,user_id,start_date,expected_pay_date,salary_income) select id,id,'2026-01-01','2026-12-31',1000 from auth.users; insert into public.transactions(user_id,cycle_id,kind,title,date,amount,gross_amount) values ('" + u + "','" + u + "','expense','保留手寫備註','2026-02-08',300,300)");
     await db.exec(migration);
-    await db.exec(migration);
+    await db.exec(rounding);
+    await db.exec(rounding);
     await db.exec("set role authenticated; set test.uid = '" + u + "'");
     const read = async () => (await db.query("select *,updated_at::text as updated_at from public.transactions order by amount")).rows;
     const write = async ops => (await db.query("select public.import_invoices($1::jsonb,'{}') as report", [JSON.stringify(ops)])).rows[0].report;

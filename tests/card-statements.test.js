@@ -174,7 +174,7 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   const c = {
     state:{creditCards:[],installmentPlans:[plan],cardCharges:[],cycle:{expected_pay_date:'2026-07-31'}},
     $:()=>output, today:()=> '2026-09-17', toNumber:Number, money:String, escapeHtml:String, cardDisplayName:()=> '星展',
-    getInstallmentStatementSchedule:p=>require('../js/budget.js').createInstallmentSchedule(p)
+    getInstallmentStatementSchedule:p=>require('../js/budget.js').createInstallmentSchedule(p).map(item=>({...item,due_date:item.due_date.slice(0,8)+'25'}))
   };
   c.getCardClosingDate = (_, date) => date;
   c.getCardStatementDate = row => row.charge_date;
@@ -190,7 +190,7 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   console.log('installment progress ignores stale salary-cycle dates');
   c.today=()=> '2026-09-17';
   const schedule=c.getInstallmentStatementSchedule(plan);
-  assert.equal(c.getInstallmentPaymentState(plan,schedule).label,'繳款待確認');
+  assert.equal(c.getInstallmentPaymentState(plan,schedule).label,'最後一期待繳');
   c.state.cardCharges=schedule.map(item=>({source_type:'opening_bill',card_id:'dbs',charge_date:item.charge_date,status:'paid'}));
   c.state.cardCharges[5].status='pending';
   assert.equal(c.getInstallmentPaymentState(plan,schedule).label,'最後一期待繳');
@@ -200,7 +200,9 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   assert.ok(output.innerHTML.includes('已結清分期（1 筆）'));
   assert.ok(!output.innerHTML.includes('<details class="panel-disclosure" open'));
   c.state.cardCharges.shift();
-  assert.equal(c.getInstallmentPaymentState(plan,schedule).settled,false);
-  assert.equal(c.getInstallmentPaymentState(plan,schedule).label,'繳款待確認');
-  console.log('settled installments require payment evidence for every period');
+  assert.equal(c.getInstallmentPaymentState(plan,schedule).settled,true);
+  c.state.cardCharges=[];
+  c.today=()=> '2026-12-28';
+  assert.equal(c.getInstallmentPaymentState(plan,schedule).settled,true);
+  console.log('settled installments allow missing earlier history and matured plans');
 }
