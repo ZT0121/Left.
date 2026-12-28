@@ -124,6 +124,24 @@
     return row.source_type === "opening_bill";
   }
 
+  function getAutopayAccount(card) {
+    if (!card?.autopay_account_id) return null;
+    return state.accounts.find((account) =>
+      account.id === card.autopay_account_id && account.is_active !== false
+    ) || null;
+  }
+
+  function getPendingAutopay(row) {
+    if (row.status !== "pending" || !isActualStatement(row)) return null;
+    return getAutopayAccount(state.creditCards.find((card) => card.id === row.card_id));
+  }
+
+  function autopayReminder(account, days) {
+    if (days < 0) return `${account.name} · 已過繳款期限，請核對扣款結果`;
+    if (!days) return `${account.name} · 今天到期，請確認是否扣款成功`;
+    return `${account.name} · ${days} 天後到期，請確認餘額`;
+  }
+
   function getCardChargeTransaction(row) {
     if (!row?.transaction_id) return null;
     return state.transactions.find((item) => item.id === row.transaction_id)
@@ -379,7 +397,7 @@
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js?v=20260917-02")
+      navigator.serviceWorker.register("./sw.js?v=20261228-03")
         .then((registration) => {
           registration.update()
             .catch((error) => console.warn("Service worker update check failed", error));
@@ -516,10 +534,12 @@
           : days === 0
             ? "今天到期"
             : `${days} 天後到期`;
+        const autopay = getPendingAutopay(row);
+        const card = state.creditCards.find((item) => item.id === row.card_id);
         reminders.push({
           type: "card",
-          title: row.title || "信用卡帳單尚未繳款",
-          detail: timing,
+          title: autopay ? `${cardDisplayName(card)} 全額自動扣繳` : row.title || "信用卡帳單尚未繳款",
+          detail: autopay ? autopayReminder(autopay, days) : timing,
           amount: toNumber(row.amount)
         });
       });
@@ -542,7 +562,7 @@
       <button class="attention-item" type="button" data-attention-type="${reminder.type}">
         <span>
           <strong>${escapeHtml(reminder.title)}</strong>
-          <span>${reminder.detail}</span>
+          <span>${escapeHtml(reminder.detail)}</span>
         </span>
         <strong>${money(reminder.amount)}</strong>
       </button>
@@ -618,6 +638,7 @@
   function renderDashboard() {
     if (!state.cycle) return;
 
+    invoiceView?.render();
     const summary = calculateSummary();
     $("projectedSavings").textContent = money(summary.afterCardPayment);
     $("safetyBuffer").textContent = money(Math.abs(summary.safeToSpend));
@@ -627,7 +648,10 @@
     if (safetyBreakdown) {
       safetyBreakdown.textContent = `帳戶 ${money(summary.accountBalance)} - 未繳卡費 ${money(summary.cardDue)} - 固定扣款 ${money(summary.subscriptionEstimate)} - 未繳分期 ${money(summary.futureInstallmentBalance)} - 最低保留 ${money(state.cycle.minimum_savings)}`;
     }
-    $("spentAmount").textContent = money(summary.afterCardPayment);
+    const monthly = window.LeftInvoices.monthly(state.accountBalanceTransactions, currentMonth());
+    $("spentAmount").textContent = money(monthly.total);
+    $("unknownPaymentAmount").textContent = monthly.unknown
+      ? `含付款方式未知 ${money(monthly.unknown)}，尚未扣帳` : "查看消費分類";
     $("pendingAmount").textContent = money(summary.pending);
     $("dailyAllowance").textContent = money(summary.accountBalance);
     $("cardDueAmount").textContent = money(summary.cardDue);
@@ -654,6 +678,7 @@
     renderAccountOptions();
     ensureStatementSheetLoaded();
     renderAccounts();
+    renderAutopayFunding();
     renderTransfers();
     renderIncomeRecords();
     renderSubscriptions();
@@ -673,6 +698,11 @@
         ...row,
         activityKind: "transaction",
         activityType: row.kind === "advance" ? "代墊" : "支出",
+        activityMeta: row.invoice_data ? [
+          row.invoice_data.number,
+          row.invoice_data.voided ? "已作廢" : "",
+          row.payment_method === "unknown" ? "付款方式未知" : ""
+        ].filter(Boolean).join(" · ") : "",
         activityDate: row.date,
         activityTitle: row.title || (row.kind === "advance" ? "代墊" : "一般支出"),
         activityAmount: row.amount,
@@ -1130,6 +1160,14 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function showPendingStatements() {
+    const list = $("cardChargeList");
+    list.dataset.cardStatementTab = "actual";
+    renderCardCharges();
+    openDetailView("cardPanel", "信用卡與帳單");
+    list.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function showPendingCardEstimateDetails() {
     const list = $("cardChargeList");
     if (!list) return;
@@ -1232,6 +1270,15 @@
       if (value) statementPaymentSelect.value = value;
     }
 
+    const autopaySelect = $("cardAutopayAccount");
+    const selected = autopaySelect.value;
+    autopaySelect.innerHTML = '<option value="">手動繳款</option>' + activeAccounts
+      .filter((account) => account.type === "bank")
+      .map((account) => `<option value="${account.id}">全額自動扣繳 · ${escapeHtml(account.name)}</option>`).join("");
+    if (selected) autopaySelect.value = selected;
+    document.querySelectorAll("#statementSheetRows tr").forEach((row) => {
+      renderSheetPaymentOptions(row, row.querySelector("[data-sheet-payment-account]").value);
+    });
     selectPreferredIncomeAccount(activeAccounts);
   }
 
@@ -1257,6 +1304,61 @@
       cardCharges: state.accountBalanceCardCharges,
       asOfDate: today()
     });
+  }
+
+  function getFundingAccount(destinationId) {
+    const accounts = state.accounts.filter((account) => account.is_active !== false &&
+      account.type === "bank" && account.id !== destinationId && /富邦|fubon/i.test(account.name));
+    return accounts.length === 1 ? accounts[0] : null;
+  }
+
+  function getFundingGroups() {
+    return window.LeftBudget.getAutopayFunding(state.creditCards, state.cardCharges, getAccountBalances());
+  }
+
+  function renderAutopayFunding() {
+    const groups = getFundingGroups();
+    $("autopayPanel").hidden = !groups.length;
+    $("autopayFunding").innerHTML = groups.map(({ account, bills, amount, shortfall }) => {
+      const source = getFundingAccount(account.id);
+      const deadline = bills[0].due_date;
+      const dueText = deadline ? `${bills.length > 1 ? "最近" : ""}繳款期限 ${deadline}` : "未填繳款期限";
+      const action = source ? `記錄從${source.name}轉入` : "記錄轉入";
+      return `
+        <article class="funding-row">
+          <div class="funding-title">
+            <strong>${escapeHtml(account.name)}</strong>
+            <strong class="${shortfall ? "funding-short" : "funding-ready"}">${shortfall ? `還差 ${money(shortfall)}` : "已備足"}</strong>
+          </div>
+          <p class="record-meta">待扣 ${money(amount)} · 帳本餘額 ${money(account.balance)}</p>
+          <p class="record-meta">${bills.length} 張帳單 · ${dueText}</p>
+          ${shortfall ? `<button class="secondary-button" type="button" data-fund-account="${account.id}">${escapeHtml(action)} ${money(shortfall)}</button>` : ""}
+        </article>
+      `;
+    }).join("");
+    const total = groups.reduce((sum, group) => sum + group.shortfall, 0);
+    $("autopayFundingNote").textContent = total
+      ? `合計需補 ${money(total)}。請先在銀行轉帳，再到這裡記錄。`
+      : "已為實際帳單備足款項。銀行扣款成功後，請到帳單確認。";
+  }
+
+  function prepareFundingTransfer(accountId) {
+    const group = getFundingGroups().find((item) => item.account.id === accountId);
+    if (!group?.shortfall) return;
+    const form = $("transferForm");
+    if ($("transferAmount").value || $("transferTitle").value) {
+      if (!window.confirm("已有未儲存的轉帳內容，要改填這筆備款嗎？")) return;
+    }
+    const source = getFundingAccount(accountId);
+    openDetailView("accountPanel", "帳戶");
+    form.closest("details").open = true;
+    $("transferFromSelect").value = source?.id || "";
+    $("transferToSelect").value = accountId;
+    $("transferDate").value = today();
+    $("transferTitle").value = "信用卡自動扣繳備款";
+    $("transferAmount").value = group.shortfall;
+    form.scrollIntoView({ block: "center" });
+    $(source ? "transferAmount" : "transferFromSelect").focus({ preventScroll: true });
   }
 
   function renderAccounts() {
@@ -1484,56 +1586,25 @@
 
     list.innerHTML = rows.map((row) => {
       const card = state.creditCards.find((item) => item.id === row.card_id);
-      const dueText = row.daysLeft < 0
-        ? `逾期 ${Math.abs(row.daysLeft)} 天`
-        : row.daysLeft === 0
-          ? "今天到期"
-          : `${row.daysLeft} 天後到期`;
-
-      return `
-        <article class="record-item reminder-item ${row.daysLeft < 0 ? "overdue" : ""}">
-          <div>
-            <p class="record-title">${escapeHtml(row.title)}</p>
-            <p class="record-meta">${escapeHtml(cardDisplayName(card))} · ${row.due_date} · ${dueText}</p>
-          </div>
-          <div class="record-amount">${money(row.amount)}</div>
-          <div class="record-actions">
-            <button type="button" data-pay-card-charge="${row.id}">標記已繳</button>
-          </div>
-        </article>
-      `;
-    }).join("");
-  }
-
-  function renderBillReminders() {
-    const list = $("billReminderList");
-    if (!list) return;
-    const rows = getBillReminderRows();
-    if (!rows.length) {
-      list.innerHTML = '<p class="empty-state">接下來 7 天沒有已出帳的卡費要繳。</p>';
-      return;
-    }
-
-    list.innerHTML = rows.map((row) => {
-      const card = state.creditCards.find((item) => item.id === row.card_id);
       const cardName = cardDisplayName(card);
       const dueText = row.daysLeft < 0
         ? `逾期 ${Math.abs(row.daysLeft)} 天`
         : row.daysLeft === 0
           ? "今天到期"
           : `${row.daysLeft} 天後到期`;
-      const note = row.row_type === "estimate" ? "尚未輸入實際帳單" : "實際帳單待繳";
-      const title = row.row_type === "estimate" ? `${cardName} 預估帳單` : `${cardName} ${row.title || "實際帳單"}`;
+      const autopay = getPendingAutopay(row);
+      const note = autopay ? autopayReminder(autopay, row.daysLeft) : `${dueText} · 手動繳款`;
+      const title = `${cardName} ${autopay ? "全額自動扣繳" : row.title || "實際帳單"}`;
 
       return `
         <article class="record-item reminder-item ${row.daysLeft < 0 ? "overdue" : ""}">
           <div>
             <p class="record-title">${escapeHtml(title)}</p>
-            <p class="record-meta">${row.due_date} · ${dueText} · ${note}</p>
+            <p class="record-meta">${row.due_date} · ${escapeHtml(note)}</p>
           </div>
           <div class="record-amount">${money(row.amount)}</div>
           <div class="record-actions">
-            ${row.row_type === "actual" ? `<button type="button" data-pay-card-charge="${row.id}">已繳款</button>` : ""}
+            <button type="button" data-pay-card-charge="${row.id}">${autopay ? "確認已扣款" : "標記已繳款"}</button>
           </div>
         </article>
       `;
@@ -1563,6 +1634,7 @@
         <div>
           <p class="record-title">${escapeHtml(cardDisplayName(card))}</p>
           <p class="record-meta">結帳 ${card.closing_day} 號 · 繳款 ${card.payment_day} 號 · ${card.is_active ? "啟用中" : "已停用"}</p>
+          <p class="record-meta">${card.autopay_account_id ? `全額自動扣繳 · ${escapeHtml(getAutopayAccount(card)?.name || "請重新選擇帳戶")}` : "手動繳款"}</p>
         </div>
         <div class="record-amount">${card.is_active ? "啟用" : "停用"}</div>
         <div class="record-actions">
@@ -1578,7 +1650,8 @@
     const list = $("cardChargeList");
     const rows = getCardStatementRows();
     const activeTab = list.dataset.cardStatementTab || "actual";
-    const actualRows = rows.filter((row) => row.row_type !== "estimate" && row.status !== "paid");
+    const actualRows = rows.filter((row) => row.row_type !== "estimate" && row.status !== "paid")
+      .sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
     const paidRows = rows.filter((row) => row.row_type !== "estimate" && row.status === "paid");
     const estimateRows = rows.filter((row) => row.row_type === "estimate");
     const visibleRows = activeTab === "estimate" ? estimateRows : activeTab === "paid" ? paidRows : actualRows;
@@ -1629,7 +1702,12 @@
         ? `${cardName} ${sourceLabel}`
         : `${cardName} ${row.title || sourceLabel}`;
       const estimate = isActualStatement(row) ? getEstimateFor(row.card_id, row.due_date) : 0;
-      const paidText = row.status === "paid" ? ` · 已繳 ${row.paid_at || ""}` : "";
+      const autopay = getPendingAutopay(row);
+      const paidAccount = row.payment_account_id && state.accounts.find((item) => item.id === row.payment_account_id);
+      const paidText = row.status === "paid"
+        ? ` · 已繳 ${row.paid_at || ""}${paidAccount ? ` · ${escapeHtml(paidAccount.name)}` : ""}` : "";
+      const status = row.status === "paid" ? "已繳清" : autopay
+        ? (row.due_date && row.due_date <= today() ? "扣款待確認" : "待自動扣款") : "待繳";
       const estimateItems = isActualStatement(row) ? getEstimateItemsForActual(row) : [];
       const estimateSourceLabel = {
         general: "一般刷卡",
@@ -1661,13 +1739,14 @@
       return `
         <article class="record-item">
           <div>
-            <p class="record-title"><span class="statement-status ${row.status === "paid" ? "statement-status-paid" : "statement-status-pending"}">${row.status === "paid" ? "已繳清" : "待繳"}</span> ${escapeHtml(displayTitle)}</p>
-            <p class="record-meta">${sourceLabel} · 帳單日 ${row.charge_date || "未填"} · 繳款日 ${row.due_date || "未填"}${paidText}</p>
+            <p class="record-title"><span class="statement-status ${row.status === "paid" ? "statement-status-paid" : autopay ? "statement-status-autopay" : "statement-status-pending"}">${status}</span> ${escapeHtml(displayTitle)}</p>
+            <p class="record-meta">帳單日 ${row.charge_date || "未填"} · 繳款期限 ${row.due_date || "未填"}${paidText}</p>
+            ${autopay ? `<p class="record-meta">全額自動扣繳 · ${escapeHtml(autopay.name)}</p>` : ""}
             ${differenceDetails}
           </div>
           <div class="record-amount">${money(row.amount)}</div>
           <div class="record-actions">
-            ${row.status === "pending" ? `<button type="button" data-pay-card-charge="${row.id}">標記已繳款</button>` : ""}
+            ${row.status === "pending" ? `<button type="button" data-pay-card-charge="${row.id}">${autopay ? "確認已扣款" : "標記已繳款"}</button>` : ""}
             <button type="button" data-edit-card-charge="${row.id}">編輯</button>
             <button type="button" data-delete-card-charge="${row.id}">刪除</button>
           </div>
@@ -1675,17 +1754,22 @@
       `;
     };
 
-    const body = visibleRows.length
+    const autoRows = activeTab === "actual" ? actualRows.filter(getPendingAutopay) : [];
+    const manualRows = autoRows.length ? actualRows.filter((row) => !getPendingAutopay(row)) : [];
+    const body = autoRows.length
+      ? `${manualRows.length ? `<h3 class="payment-group">待手動繳款 · ${manualRows.length}</h3>${manualRows.map(renderActualRow).join("")}` : ""}
+         <h3 class="payment-group">全額自動扣繳 · ${autoRows.length}</h3>${autoRows.map(renderActualRow).join("")}`
+      : visibleRows.length
       ? visibleRows.map((row) => activeTab === "estimate" ? renderEstimateRow(row) : renderActualRow(row)).join("")
       : `<p class="empty-state">${activeTab === "estimate" ? "目前沒有未出帳預估。" : activeTab === "paid" ? "目前沒有已繳紀錄。" : "目前沒有待繳實際帳單，已繳款帳單可至「已繳紀錄」查看。"}</p>`;
 
     list.innerHTML = `
       <div class="statement-tabbar" role="tablist" aria-label="信用卡帳單分類">
-        <button type="button" class="${activeTab === "actual" ? "active" : ""}" data-card-statement-tab="actual">待繳實際帳單 <strong>${actualRows.length}</strong></button>
+        <button type="button" class="${activeTab === "actual" ? "active" : ""}" data-card-statement-tab="actual">實際待繳 <strong>${actualRows.length}</strong></button>
         <button type="button" class="${activeTab === "estimate" ? "active" : ""}" data-card-statement-tab="estimate">未出帳預估 <strong>${estimateRows.length}</strong></button>
         <button type="button" class="${activeTab === "paid" ? "active" : ""}" data-card-statement-tab="paid">已繳紀錄 <strong>${paidRows.length}</strong></button>
       </div>
-      <p class="record-meta statement-hint">${activeTab === "estimate" ? "每張卡只顯示最新實際帳單之後的第一期預估，輸入該期實際帳單後才顯示下一期。金額以銀行帳單為準。" : activeTab === "paid" ? "已繳清的帳單保留於此，方便查詢。" : "只顯示尚未繳款的實際帳單，標記已繳款後會移至「已繳紀錄」。"}</p>
+      <p class="record-meta statement-hint">${activeTab === "estimate" ? "每張卡只顯示最新實際帳單之後的第一期預估，輸入該期實際帳單後才顯示下一期。金額以銀行帳單為準。" : activeTab === "paid" ? "已繳清的帳單保留於此，方便查詢。" : autoRows.length ? "自動扣繳請先核對銀行紀錄。確認已扣款後，帳單會移至「已繳紀錄」。" : "只顯示尚未繳款的實際帳單，標記已繳款後會移至「已繳紀錄」。"}</p>
       <div class="statement-tab-panel">${body}</div>
     `;
   }
@@ -1780,7 +1864,7 @@
     if ($("expenseAccountLabel")) $("expenseAccountLabel").hidden = expenseUsesCard;
     if ($("advanceAccountLabel")) $("advanceAccountLabel").hidden = advanceUsesCard;
     if ($("subscriptionAccountLabel")) $("subscriptionAccountLabel").hidden = subscriptionUsesCard;
-    if ($("editAccountLabel")) $("editAccountLabel").hidden = editUsesCard;
+    if ($("editAccountLabel")) $("editAccountLabel").hidden = $("editPaymentMethod")?.value !== "cash";
   }
 
   function requireCard(selectId) {
@@ -2046,6 +2130,21 @@
     state.cycle = data;
   }
 
+  // PostgREST caps a single response. Keep preview, budget, history and
+  // backups on the same complete, deterministically ordered ledger.
+  async function ledgerRows(table, cycleId) {
+    const data = [];
+    for (;;) {
+      let query = client.from(table).select("*", { count: "exact" }).eq("user_id", state.user.id);
+      if (cycleId) query = query.eq("cycle_id", cycleId);
+      query = query.order(table === "transactions" ? "date" : "charge_date", { ascending: false }).order("id");
+      const result = await query.range(data.length, data.length + 499);
+      if (result.error) return result;
+      data.push(...result.data);
+      if (!result.data.length || (result.count == null ? result.data.length < 500 : data.length >= result.count)) return { data };
+    }
+  }
+
   async function loadCycleData() {
     if (!state.cycle) return;
 
@@ -2059,21 +2158,13 @@
     await generateDueInstallments();
 
     const [txResult, reimbursementResult, chargeResult, candidateResult] = await Promise.all([
-      client
-        .from("transactions")
-        .select("*")
-        .eq("user_id", state.user.id)
-        .eq("cycle_id", state.cycle.id),
+      ledgerRows("transactions", state.cycle.id),
       client
         .from("reimbursements")
         .select("*")
         .eq("user_id", state.user.id)
         .eq("cycle_id", state.cycle.id),
-      client
-        .from("credit_card_charges")
-        .select("*")
-        .eq("user_id", state.user.id)
-        .order("charge_date", { ascending: false }),
+      ledgerRows("credit_card_charges"),
       client
         .from("email_transaction_candidates")
         .select("*")
@@ -2189,16 +2280,8 @@
         .select("*")
         .eq("user_id", state.user.id)
         .order("date", { ascending: false }),
-      client
-        .from("transactions")
-        .select("*")
-        .eq("user_id", state.user.id)
-        .order("date", { ascending: false }),
-      client
-        .from("credit_card_charges")
-        .select("*")
-        .eq("user_id", state.user.id)
-        .order("charge_date", { ascending: false })
+      ledgerRows("transactions"),
+      ledgerRows("credit_card_charges")
     ]);
 
     if (transferResult.error) throw transferResult.error;
@@ -2299,7 +2382,7 @@
     setVisible("dashboard", true);
     renderDashboard();
     const reminder = new URL(window.location.href).searchParams.get("reminder");
-    if (reminder === "card") document.querySelector('[data-panel="cardPanel"]')?.click();
+    if (reminder === "card") showPendingStatements();
     if (reminder === "reimbursement") showReimbursementDetails();
     if (reminder) {
       const cleanUrl = new URL(window.location.href);
@@ -2716,7 +2799,7 @@
   function clearStatementSheetRow(row) {
     delete row.dataset.sheetChargeId;
     delete row.dataset.sheetTransactionId;
-    delete row.dataset.sheetPaymentAccountId;
+    delete row.dataset.sheetStatus;
     row.querySelectorAll("input").forEach((input) => {
       if (input.type === "checkbox") input.checked = false;
       else input.value = "";
@@ -2726,11 +2809,25 @@
     });
   }
 
+  function renderSheetPaymentOptions(row, selected = "") {
+    const select = row.querySelector("[data-sheet-payment-account]");
+    const paid = row.querySelector("[data-sheet-paid]").checked;
+    const cardId = row.querySelector("[data-sheet-card]").value;
+    const autopay = getAutopayAccount(state.creditCards.find((card) => card.id === cardId));
+    const wasPaid = row.dataset.sheetStatus === "paid";
+    const fallback = wasPaid ? "未指定" : autopay ? `自動 · ${autopay.name}` : "手動預設";
+    select.innerHTML = `<option value="">${escapeHtml(fallback)}</option>` + state.accounts
+      .filter((account) => account.is_active !== false || account.id === selected)
+      .map((account) => `<option value="${account.id}">${escapeHtml(account.name)}</option>`).join("");
+    select.value = selected || "";
+    select.disabled = !paid;
+  }
+
   function setStatementSheetRow(row, values = {}) {
     clearStatementSheetRow(row);
     row.dataset.sheetChargeId = values.id || "";
     row.dataset.sheetTransactionId = values.transaction_id || "";
-    row.dataset.sheetPaymentAccountId = values.payment_account_id || "";
+    row.dataset.sheetStatus = values.status || "pending";
     const titleParts = splitStatementSheetTitle(values.title);
     const paid = values.status === "paid";
     const setValue = (selector, value) => {
@@ -2746,6 +2843,7 @@
     setValue("[data-sheet-date]", values.charge_date);
     setValue("[data-sheet-due]", values.due_date);
     setValue("[data-sheet-paid-date]", paid ? values.paid_at : "");
+    renderSheetPaymentOptions(row, values.payment_account_id);
   }
 
   function loadStatementSheetBills() {
@@ -2770,9 +2868,7 @@
       setStatementSheetRow(row, sourceRows[index]);
     });
 
-    const firstPaidAccount = rows.find((row) => row.payment_account_id)?.payment_account_id || "";
-    const paymentSelect = $("statementSheetPaymentAccount");
-    if (paymentSelect) paymentSelect.value = firstPaidAccount;
+    $("statementSheetPaymentAccount").value = "";
     $("statementSheetForm").dataset.loadedMonth = month;
     updateStatementSheetTotals();
   }
@@ -2788,7 +2884,8 @@
     return [...document.querySelectorAll("#statementSheetRows tr")].map((row) => {
       const chargeId = row.dataset.sheetChargeId || "";
       const transactionId = row.dataset.sheetTransactionId || "";
-      const rowPaymentAccountId = row.dataset.sheetPaymentAccountId || "";
+      const rowPaymentAccountId = row.querySelector("[data-sheet-payment-account]").value;
+      const previousStatus = row.dataset.sheetStatus;
       const cardId = row.querySelector("[data-sheet-card]")?.value || "";
       const amount = parseSheetAmount(row.querySelector("[data-sheet-amount]")?.value);
       const note = row.querySelector("[data-sheet-note]")?.value.trim() || "";
@@ -2797,7 +2894,7 @@
       const dueDate = row.querySelector("[data-sheet-due]")?.value || "";
       const paid = Boolean(row.querySelector("[data-sheet-paid]")?.checked);
       const paidAt = row.querySelector("[data-sheet-paid-date]")?.value || "";
-      return { row, chargeId, transactionId, rowPaymentAccountId, cardId, amount, note, noteAmount, statementDate, dueDate, paid, paidAt };
+      return { row, chargeId, transactionId, rowPaymentAccountId, previousStatus, cardId, amount, note, noteAmount, statementDate, dueDate, paid, paidAt };
     }).filter((item) => item.chargeId || item.amount || item.note || item.noteAmount || item.statementDate || item.dueDate || item.paid || item.paidAt);
   }
 
@@ -2819,6 +2916,7 @@
     clearStatementSheetRow(row);
     body.appendChild(row);
     renderCardOptions();
+    renderSheetPaymentOptions(row);
     updateStatementSheetTotals();
   }
 
@@ -2851,15 +2949,15 @@
     scroller.addEventListener("pointercancel", stop);
   }
 
-  function resetStatementSheet() {
-    const body = $("statementSheetRows");
-    if (!body) return;
-    const first = body.querySelector("tr");
-    if (!first) return;
-    body.innerHTML = "";
-    body.appendChild(first);
-    clearStatementSheetRow(first);
-    renderCardOptions();
+  function getSheetPaymentAccount(row, manualDefault) {
+    if (!row.paid) return null;
+    if (row.rowPaymentAccountId) return row.rowPaymentAccountId;
+    if (row.previousStatus === "paid") return null;
+    const card = state.creditCards.find((item) => item.id === row.cardId);
+    if (card?.autopay_account_id && !getAutopayAccount(card)) {
+      throw new Error("自動扣繳帳戶已停用，請在最右欄選擇實際扣款帳戶。");
+    }
+    return card?.autopay_account_id || manualDefault || null;
   }
 
   async function addStatementSheetBills(event) {
@@ -2870,56 +2968,15 @@
       return;
     }
 
-    const paymentAccountId = $("statementSheetPaymentAccount")?.value || null;
-    let savedCount = 0;
+    const manualDefault = $("statementSheetPaymentAccount").value;
     for (const row of rows) {
       if (!row.cardId) throw new Error("每一列都要選銀行");
       if (row.amount <= 0) throw new Error("帳單金額要大於 0");
-      const statementDate = row.statementDate || getLatestCardClosingDate(row.cardId, row.dueDate || today());
-      const noteAmountText = row.noteAmount > 0 ? ` / 備註金額 ${money(row.noteAmount)}` : "";
-      const title = `${row.note || "信用卡帳單"}${noteAmountText}`;
-      const tx = await insertTransaction({
-        kind: "opening_card_bill",
-        date: statementDate,
-        title,
-        amount: row.amount,
-        gross_amount: row.amount,
-        payment_method: "credit_card",
-        credit_card_id: row.cardId
-      }, false);
-      await insertCardCharge({
-        card_id: row.cardId,
-        transaction_id: tx.id,
-        source_type: "opening_bill",
-        title,
-        charge_date: statementDate,
-        due_date: row.dueDate || null,
-        amount: row.amount,
-        status: row.paid ? "paid" : "pending",
-        paid_at: row.paid ? (row.paidAt || today()) : null,
-        payment_account_id: row.paid ? paymentAccountId : null
-      });
-      savedCount += 1;
+      if (row.paid && row.paidAt > today()) throw new Error("繳款日期不能晚於今天");
+      row.paymentAccountId = getSheetPaymentAccount(row, manualDefault);
     }
-
-    resetStatementSheet();
-    showToast(`已儲存 ${savedCount} 筆帳單`);
-    await refresh();
-  }
-
-  async function addStatementSheetBills(event) {
-    event.preventDefault();
-    const rows = getStatementSheetRows();
-    if (!rows.length) {
-      showToast("先填一列帳單再儲存");
-      return;
-    }
-
-    const paymentAccountId = $("statementSheetPaymentAccount")?.value || null;
     let savedCount = 0;
     for (const row of rows) {
-      if (!row.cardId) throw new Error("每一列都要選銀行");
-      if (row.amount <= 0) throw new Error("帳單金額要大於 0");
       const statementDate = row.statementDate || `${getStatementSheetMonth()}-01`;
       const noteAmountText = row.noteAmount > 0 ? ` / 備註金額 ${money(row.noteAmount)}` : "";
       const title = `${row.note || "信用卡帳單"}${noteAmountText}`;
@@ -2932,16 +2989,21 @@
         amount: row.amount,
         status: row.paid ? "paid" : "pending",
         paid_at: row.paid ? (row.paidAt || today()) : null,
-        payment_account_id: row.paid ? (paymentAccountId || row.rowPaymentAccountId || null) : null
+        payment_account_id: row.paymentAccountId
       };
 
       if (row.chargeId) {
-        const { error } = await client
+        const { data, error } = await client
           .from("credit_card_charges")
           .update(chargePayload)
           .eq("id", row.chargeId)
-          .eq("user_id", state.user.id);
+          .eq("user_id", state.user.id)
+          .eq("status", row.previousStatus)
+          .select("id").maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error("帳單已變更，請重新帶入帳單再確認。");
+        row.row.dataset.sheetStatus = chargePayload.status;
+        renderSheetPaymentOptions(row.row, chargePayload.payment_account_id);
 
         if (row.transactionId) {
           const txError = await client
@@ -2970,10 +3032,11 @@
         payment_method: "credit_card",
         credit_card_id: row.cardId
       }, false);
-      await insertCardCharge({
+      const saved = await insertCardCharge({
         ...chargePayload,
         transaction_id: tx.id
       });
+      setStatementSheetRow(row.row, saved);
       savedCount += 1;
     }
 
@@ -3231,6 +3294,7 @@
     $("cardName").value = card.name;
     $("cardClosingDay").value = card.closing_day;
     $("cardPaymentDay").value = card.payment_day;
+    $("cardAutopayAccount").value = card.autopay_account_id || "";
     $("cardSubmitButton").textContent = "儲存修改";
     $("cancelCardEdit").hidden = false;
     const details = form.closest("details");
@@ -3253,10 +3317,17 @@
     if (!values.name || ![values.closing_day, values.payment_day].every((day) =>
       Number.isInteger(day) && day >= 1 && day <= 31
     )) throw new Error("請填寫卡片名稱，結帳日與繳款日須為 1～31 的整數。");
+    const previous = state.creditCards.find((card) => card.id === id);
+    const autopayId = $("cardAutopayAccount").value || null;
+    if (autopayId && !state.accounts.some((account) => account.id === autopayId &&
+      account.type === "bank" && account.is_active !== false)) throw new Error("請選擇有效的銀行帳戶");
+    // Older databases can still create and edit manual cards.
+    if (autopayId || previous?.autopay_account_id) values.autopay_account_id = autopayId;
     const { error } = id
       ? await client.from("credit_cards").update(values)
         .eq("id", id).eq("user_id", state.user.id).select("id").single()
       : await client.from("credit_cards").insert({ ...values, user_id: state.user.id, is_active: true });
+    if (error?.code === "PGRST204" && autopayId) throw new Error("尚未啟用自動扣繳設定，請先更新資料庫。");
     if (error) throw error;
     resetCreditCardForm();
     showToast(id ? "信用卡已更新" : "信用卡已新增");
@@ -3467,6 +3538,9 @@
   }
 
   async function deleteAccount(id) {
+    if (state.creditCards.some((card) => card.autopay_account_id === id)) {
+      throw new Error("此帳戶已設定卡費自動扣繳，請先在「管理信用卡」更換扣款帳戶。");
+    }
     if (!window.confirm("確定刪除這個帳戶？相關轉帳會一起刪除，原本連到這個帳戶的紀錄會改成未指定帳戶。")) return;
     const { error } = await client
       .from("accounts")
@@ -3555,11 +3629,16 @@
     renderAccountOptions();
     $("editId").value = row.id;
     $("editAmount").value = row.amount;
+    $("editAmount").readOnly = !!row.invoice_data && row.kind === "expense";
+    $("editAmount").min = row.invoice_data ? "0" : "1";
     $("editDate").value = row.date;
+    if (row.invoice_data) $("editTitle").removeAttribute("maxlength");
+    else $("editTitle").maxLength = 80;
     $("editTitle").value = row.title || "";
     $("editPaymentMethod").value = row.payment_method || "cash";
+    $("editPaymentMethod").disabled = !!row.invoice_data && Number(row.gross_amount) === 0;
     if (row.credit_card_id && $("editCardSelect")) $("editCardSelect").value = row.credit_card_id;
-    if (row.account_id && $("editAccountSelect")) $("editAccountSelect").value = row.account_id;
+    if ($("editAccountSelect")) $("editAccountSelect").value = row.account_id || "";
     toggleCardFields();
     $("editDialog").showModal();
   }
@@ -3606,7 +3685,7 @@
     const title = $("editTitle").value.trim() || (existing.kind === "advance" ? "代墊" : "一般消費");
     const paymentMethod = $("editPaymentMethod")?.value || existing.payment_method || "cash";
     const cardId = paymentMethod === "credit_card" ? requireCard("editCardSelect") : null;
-    const accountId = paymentMethod === "credit_card" ? null : optionalAccount("editAccountSelect");
+    const accountId = paymentMethod === "cash" ? optionalAccount("editAccountSelect") : null;
     const grossAmount = existing.kind === "advance" ? Math.max(toNumber(existing.gross_amount), amount) : amount;
 
     const { error } = await client
@@ -3625,7 +3704,7 @@
     if (error) throw error;
 
     if (existing.kind === "expense" || existing.kind === "advance") {
-      if (paymentMethod === "credit_card") {
+      if (paymentMethod === "credit_card" && grossAmount > 0) {
         const chargeAmount = existing.kind === "advance" ? grossAmount : amount;
         const sourceType = existing.kind === "advance" ? "advance" : "general";
         const existingCharge = state.cardCharges.find((charge) => charge.transaction_id === id);
@@ -3654,7 +3733,7 @@
             amount: chargeAmount
           });
         }
-      } else {
+      } else if (paymentMethod !== "credit_card") {
         const chargeDelete = await client
           .from("credit_card_charges")
           .delete()
@@ -3731,24 +3810,69 @@
   async function markCardChargePaid(id) {
     const row = state.cardCharges.find((item) => item.id === id);
     if (!row) throw new Error("找不到這筆帳單，請重新整理後再試");
+    if (row.status !== "pending") return;
+    const autopay = getPendingAutopay(row);
+    if (autopay) {
+      const card = state.creditCards.find((item) => item.id === row.card_id);
+      $("autopayForm").dataset.chargeId = row.id;
+      $("autopayBill").textContent = `${cardDisplayName(card)} · ${money(row.amount)}${row.due_date ? ` · ${row.due_date} 到期` : ""}`;
+      $("autopayPaidAccount").innerHTML = state.accounts
+        .filter((account) => account.is_active !== false)
+        .map((account) => `<option value="${account.id}">${escapeHtml(account.name)}</option>`).join("");
+      $("autopayPaidAccount").value = autopay.id;
+      $("autopayPaidDate").max = today();
+      $("autopayPaidDate").value = today();
+      $("autopayError").hidden = true;
+      $("autopayDialog").showModal();
+      return;
+    }
     const paymentAccountId = choosePaymentAccount();
     if (!paymentAccountId) return;
+    await recordCardPayment(row, paymentAccountId, today());
+  }
 
+  async function confirmAutopay(event) {
+    event.preventDefault();
+    const row = state.cardCharges.find((item) => item.id === event.target.dataset.chargeId);
+    try {
+      if (!row || !getPendingAutopay(row)) throw new Error("帳單已變更，請重新整理後再確認。");
+      await recordCardPayment(row, $("autopayPaidAccount").value, $("autopayPaidDate").value);
+    } catch (error) {
+      if (!$("autopayDialog").open) throw error;
+      $("autopayError").textContent = error.message || "儲存失敗，請重試。";
+      $("autopayError").hidden = false;
+    }
+  }
+
+  async function recordCardPayment(row, paymentAccountId, paidAt) {
+    if (!state.accounts.some((a) => a.id === paymentAccountId && a.is_active !== false)) {
+      throw new Error("請選擇有效的扣款帳戶。");
+    }
+    if (!paidAt || paidAt > today()) throw new Error("請填寫實際扣款日，不能晚於今天。");
     const { data, error } = await client
       .from("credit_card_charges")
-      .update({ status: "paid", paid_at: today(), payment_account_id: paymentAccountId })
-      .eq("id", id)
+      .update({ status: "paid", paid_at: paidAt, payment_account_id: paymentAccountId })
+      .eq("id", row.id)
       .eq("user_id", state.user.id)
+      .eq("status", "pending")
       .select("id, status, paid_at, payment_account_id")
       .maybeSingle();
     if (error) throw error;
-    if (!data) throw new Error("帳單狀態沒有更新，請重新登入後再試");
+    if (!data) throw new Error("這筆帳單已更新，請重新整理後核對繳款紀錄。");
 
-    row.status = data.status;
-    row.paid_at = data.paid_at;
-    row.payment_account_id = data.payment_account_id;
+    Object.assign(row, data);
+    const balanceRow = state.accountBalanceCardCharges.find((item) => item.id === row.id);
+    if (balanceRow) Object.assign(balanceRow, data);
+    const sheetRow = [...$("statementSheetRows").rows].find((item) => item.dataset.sheetChargeId === row.id);
+    if (sheetRow) {
+      sheetRow.dataset.sheetStatus = data.status;
+      sheetRow.querySelector("[data-sheet-paid]").checked = true;
+      sheetRow.querySelector("[data-sheet-paid-date]").value = data.paid_at;
+      renderSheetPaymentOptions(sheetRow, data.payment_account_id);
+    }
+    if ($("autopayDialog").open) $("autopayDialog").close();
     renderDashboard();
-    showToast("卡費已標記為已繳");
+    showToast(`已記錄 ${money(row.amount)} 卡費，移至已繳紀錄`);
     await refresh();
   }
 
@@ -3881,12 +4005,13 @@
         .reduce((sum, cycle) => sum + toNumber(cycle.salary_income) + toNumber(cycle.mother_support), 0);
       const income = cycleIncome
         + incomeRecords.reduce((sum, row) => sum + toNumber(row.amount), 0);
-      const spent = transactions.reduce((sum, row) => sum + toNumber(row.amount), 0);
+      const purchases = transactions.filter(row => row.kind !== "opening_card_bill");
+      const spent = purchases.reduce((sum, row) => sum + toNumber(row.amount), 0);
       const receivedManual = state.historyReimbursements
         .filter((row) => row.status === "received" && !row.transaction_id && String(row.received_at || "").startsWith(month))
         .reduce((sum, row) => sum + toNumber(row.amount), 0);
       const balance = income + receivedManual - spent;
-      const typeTotals = transactions.reduce((totals, row) => {
+      const typeTotals = purchases.reduce((totals, row) => {
         totals[row.kind] = (totals[row.kind] || 0) + toNumber(row.amount);
         return totals;
       }, {});
@@ -3909,7 +4034,7 @@
         <article class="record-item">
           <div>
             <p class="record-title">${month.replace("-", " 年 ")} 月</p>
-            <p class="record-meta">${transactions.length} 筆消費 · 已按日期整理</p>
+            <p class="record-meta">${purchases.length} 筆消費 · 信用卡帳單不重複計入</p>
             <div class="history-summary">
               <span>當月收入<strong>${money(income)}</strong></span>
               <span>當月支出<strong>${money(spent)}</strong></span>
@@ -3945,7 +4070,7 @@
       if (!state.historyLoaded) {
         const [cycles, transactions, incomeRecords, reimbursements] = await Promise.all([
           client.from("budget_cycles").select("*").eq("user_id", state.user.id).order("start_date", { ascending: false }),
-          client.from("transactions").select("*").eq("user_id", state.user.id),
+          ledgerRows("transactions"),
           client.from("income_records").select("*").eq("user_id", state.user.id),
           client.from("reimbursements").select("*").eq("user_id", state.user.id)
         ]);
@@ -3970,11 +4095,11 @@
   async function downloadBackup() {
     const [cycles, transactions, reimbursements, settings, creditCards, cardCharges, installmentPlans, accounts, accountTransfers, incomeRecords, subscriptions] = await Promise.all([
       client.from("budget_cycles").select("*").eq("user_id", state.user.id),
-      client.from("transactions").select("*").eq("user_id", state.user.id),
+      ledgerRows("transactions"),
       client.from("reimbursements").select("*").eq("user_id", state.user.id),
       client.from("user_settings").select("*").eq("user_id", state.user.id),
       client.from("credit_cards").select("*").eq("user_id", state.user.id),
-      client.from("credit_card_charges").select("*").eq("user_id", state.user.id),
+      ledgerRows("credit_card_charges"),
       client.from("installment_plans").select("*").eq("user_id", state.user.id),
       client.from("accounts").select("*").eq("user_id", state.user.id),
       client.from("account_transfers").select("*").eq("user_id", state.user.id),
@@ -4019,7 +4144,7 @@
       return copy;
     });
 
-    for (const table of ["budget_cycles", "credit_cards", "accounts", "installment_plans", "monthly_subscriptions", "transactions", "reimbursements", "credit_card_charges", "account_transfers", "income_records", "user_settings"]) {
+    for (const table of ["budget_cycles", "accounts", "credit_cards", "installment_plans", "monthly_subscriptions", "transactions", "reimbursements", "credit_card_charges", "account_transfers", "income_records", "user_settings"]) {
       const rows = rewrite(backup[table]);
       if (!rows.length) continue;
       const { error } = await client.from(table).upsert(rows);
@@ -4152,6 +4277,7 @@
     paymentLabel.innerHTML = `
       付款方式
       <select id="editPaymentMethod">
+        <option value="unknown">付款方式未知</option>
         <option value="cash">帳戶／現金</option>
         <option value="credit_card">信用卡</option>
       </select>
@@ -4294,7 +4420,9 @@
     $("recordsPanel")?.before(panel);
   }
 
+  let invoiceView;
   function wireEvents() {
+    invoiceView = window.LeftInvoiceUI({ state, client, $, money, escapeHtml, currentMonth, refresh, ledgerRows });
     function getAuthCredentials() {
       const email = $("emailInput").value.trim();
       const password = $("passwordInput").value;
@@ -4417,6 +4545,19 @@
     $("cardForm").addEventListener("submit", wrap(addCreditCard));
     $("cancelCardEdit").addEventListener("click", resetCreditCardForm);
     $("statementSheetForm")?.addEventListener("submit", wrap(addStatementSheetBills));
+    $("statementSheetRows").addEventListener("change", (event) => {
+      if (!event.target.matches("[data-sheet-card], [data-sheet-paid]")) return;
+      const row = event.target.closest("tr");
+      const selected = event.target.matches("[data-sheet-card]") ? "" : row.querySelector("[data-sheet-payment-account]").value;
+      renderSheetPaymentOptions(row, selected);
+    });
+    $("autopayForm").addEventListener("submit", wrap(confirmAutopay));
+    $("cancelAutopay").addEventListener("click", () => $("autopayDialog").close());
+    $("showAutopayBills").addEventListener("click", showPendingStatements);
+    $("autopayFunding").addEventListener("click", (event) => {
+      const accountId = event.target.closest("[data-fund-account]")?.dataset.fundAccount;
+      if (accountId) prepareFundingTransfer(accountId);
+    });
     enableStatementSheetDragScroll();
     $("statementMonthTabs")?.addEventListener("click", (event) => {
       const month = event.target.closest("[data-statement-month]")?.dataset.statementMonth;
@@ -4446,7 +4587,7 @@
     $("enableNotificationsButton").addEventListener("click", wrap(enablePushNotifications));
     $("attentionList").addEventListener("click", (event) => {
       const type = event.target.closest("[data-attention-type]")?.dataset.attentionType;
-      if (type === "card") document.querySelector('[data-panel="cardPanel"]')?.click();
+      if (type === "card") showPendingStatements();
       if (type === "reimbursement") showReimbursementDetails();
     });
     $("copyMotherRequestButton").addEventListener("click", wrap(copyMotherRequest));
@@ -4481,6 +4622,10 @@
     $("subscriptionBillingCycle").addEventListener("change", toggleCardFields);
     $("openingBillCardSelect").addEventListener("change", fillOpeningBillDatesFromCard);
     makeMetricClickable("pendingAmount", "查看待收款明細", showReimbursementDetails);
+    makeMetricClickable("spentAmount", "查看本月支出與發票分類", () => {
+      invoiceView.showMonth();
+      openDetailView("invoicePanel", "匯入電子發票");
+    });
     makeMetricClickable("dailyAllowance", "查看收入明細", showIncomeDetails);
     makeMetricClickable("cardDueAmount", "查看未出帳信用卡明細", showPendingCardEstimateDetails);
     makeMetricClickable("futureInstallmentAmount", "查看分期細項", showInstallmentDetails);

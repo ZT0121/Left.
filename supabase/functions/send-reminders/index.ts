@@ -74,10 +74,10 @@ Deno.serve(async (req) => {
     configResult.data.vapid_private_key
   );
 
-  const [chargeResult, reimbursementResult, subscriptionResult, deliveryResult] = await Promise.all([
+  const [chargeResult, reimbursementResult, subscriptionResult, deliveryResult, autopayResult] = await Promise.all([
     client
       .from("credit_card_charges")
-      .select("id, user_id, title, amount, due_date")
+      .select("id, user_id, card_id, title, amount, due_date")
       .eq("source_type", "opening_bill")
       .eq("status", "pending")
       .not("due_date", "is", null),
@@ -90,11 +90,18 @@ Deno.serve(async (req) => {
       .select("id, user_id, endpoint, p256dh, auth"),
     client
       .from("notification_deliveries")
-      .select("subscription_id, reminder_key")
+      .select("subscription_id, reminder_key"),
+    client
+      .from("credit_cards")
+      .select("id, user_id, name")
+      .not("autopay_account_id", "is", null)
   ]);
 
-  for (const result of [chargeResult, reimbursementResult, subscriptionResult, deliveryResult]) {
+  // Older installations can still send ordinary reminders before the column is added.
+  for (const result of [chargeResult, reimbursementResult, subscriptionResult, deliveryResult, autopayResult]) {
     if (result.error) {
+      if (result === autopayResult && ["42703", "PGRST204"].includes(result.error.code)
+        && result.error.message.includes("autopay_account_id")) continue;
       console.error("notification query failed", result.error);
       return new Response(JSON.stringify({ error: "notification_query_failed" }), {
         status: 500,
@@ -103,16 +110,29 @@ Deno.serve(async (req) => {
     }
   }
 
+  const autopayCards = new Map<string, string>(
+    (autopayResult.data || []).map((card) => [`${card.user_id}:${card.id}`, card.name])
+  );
   const today = taipeiDate();
   const reminders: Reminder[] = [];
   for (const row of chargeResult.data || []) {
     const days = daysUntil(row.due_date, today);
     if (days !== 3 && days !== 0) continue;
+    const card = autopayCards.get(`${row.user_id}:${row.card_id}`);
+    const amount = new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(Number(row.amount || 0));
+    const message = card !== undefined
+      ? {
+        title: days === 3 ? "全額自動扣繳 · 請確認餘額" : "全額自動扣繳 · 請確認扣款結果",
+        body: `${card || "信用卡"} ${amount} ${days === 3 ? "將於 3 天後到期，請確認扣款帳戶餘額足夠。" : "今天到期，請確認銀行是否已扣款成功。"}`
+      }
+      : {
+        title: days === 3 ? "卡費 3 天後到期" : "卡費今天到期",
+        body: `${row.title || "信用卡帳單"} ${amount} 尚未繳款`
+      };
     reminders.push({
       user_id: row.user_id,
       key: `card:${row.id}:${days === 3 ? "due-in-3-days" : "due-today"}`,
-      title: days === 3 ? "卡費 3 天後到期" : "卡費今天到期",
-      body: `${row.title || "信用卡帳單"} ${new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(Number(row.amount || 0))} 尚未繳款`,
+      ...message,
       url: "./index.html?reminder=card",
       tag: `card-${row.id}-${days}`
     });

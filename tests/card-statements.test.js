@@ -2,7 +2,7 @@ const fs = require('fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const source = fs.readFileSync('js/app.js', 'utf8');
-const names = ['dateForMonthDay', 'isSubscriptionDueInMonth', 'getSubscriptionCardEstimateRows', 'getCardClosingDate', 'getCardDueDate', 'renderCardCharges'];
+const names = ['dateForMonthDay', 'isSubscriptionDueInMonth', 'getSubscriptionCardEstimateRows', 'getCardClosingDate', 'getCardDueDate', 'getAutopayAccount', 'getPendingAutopay', 'renderCardCharges'];
 const functions = names.map(name => {
   const start = source.indexOf(`  function ${name}(`);
   const end = source.indexOf('\n  function ', start + 1);

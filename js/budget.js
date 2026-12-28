@@ -67,6 +67,32 @@
       .sort((a, b) => a.daysLeft - b.daysLeft);
   }
 
+  // A transfer funds the debit account. The bill is already reserved in cardDue.
+  function getAutopayFunding(creditCards, cardCharges, accountBalances) {
+    const accounts = new Map(accountBalances.map((account) => [account.id, account]));
+    const cards = new Map(creditCards.map((card) => [card.id, card]));
+    const groups = new Map();
+    for (const bill of cardCharges) {
+      if (bill.source_type !== "opening_bill" || bill.status !== "pending") continue;
+      const accountId = cards.get(bill.card_id)?.autopay_account_id;
+      if (!accountId) continue;
+      const account = accounts.get(accountId);
+      if (!account || account.is_active === false) continue;
+      if (!groups.has(accountId)) {
+        groups.set(accountId, { account, amount: 0, bills: [] });
+      }
+      const group = groups.get(accountId);
+      group.bills.push(bill);
+      group.amount += toNumber(bill.amount);
+    }
+    const byDeadline = (a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999");
+    return [...groups.values()].map((group) => ({
+      ...group,
+      bills: group.bills.sort(byDeadline),
+      shortfall: Math.max(0, group.amount - toNumber(group.account.balance))
+    })).sort((a, b) => byDeadline(a.bills[0], b.bills[0]));
+  }
+
   function isDateInCycle(dateValue, cycle) {
     return Boolean(
       cycle
@@ -136,7 +162,11 @@
 
     const recordedIncome = incomeRecords.reduce((sum, row) => sum + toNumber(row.amount), 0);
     const totalIncome = toNumber(cycle.salary_income) + toNumber(cycle.mother_support) + recordedIncome;
-    const spent = transactions.reduce((sum, row) => sum + toNumber(row.amount), 0) + toNumber(extra.spend);
+    // Actual statements settle the card liability. Purchases already carry spending.
+    const spent = transactions
+      .filter(row => row.kind !== "opening_card_bill" &&
+        (!row.invoice_data || row.invoice_data.linked || !cycle.start_date || row.date >= cycle.start_date))
+      .reduce((sum, row) => sum + toNumber(row.amount), 0) + toNumber(extra.spend);
     const subscriptionEstimate = subscriptions
       .filter((row) => isSubscriptionDueInMonth(row, currentMonth))
       .filter((row) => (row.payment_method || "cash") !== "credit_card")
@@ -343,6 +373,7 @@
     formatMotherRequestMessage,
     getRoundedMotherRequestTotal,
     getCardPaymentReminders,
+    getAutopayFunding,
     isDateInCycle,
     summarizeBudget,
     toNumber

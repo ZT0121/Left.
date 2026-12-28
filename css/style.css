@@ -330,6 +330,7 @@ select:focus {
 .dashboard.detail-view > .hero-card,
 .dashboard.detail-view > .notification-setup,
 .dashboard.detail-view > .attention-banner,
+.dashboard.detail-view > .autopay-panel,
 .dashboard.detail-view > .metrics-grid,
 .dashboard.detail-view > .action-tabs,
 .dashboard.detail-view > #recentActivitySection {
@@ -520,6 +521,61 @@ body.detail-view-active .topbar {
 
 .attention-item strong:last-child {
   white-space: nowrap;
+}
+
+.autopay-panel {
+  min-width: 0;
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.autopay-panel .section-title,
+.funding-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+#showAutopayBills {
+  border: 0;
+  color: var(--primary-dark);
+  background: transparent;
+  min-height: 38px;
+  padding: 0 2px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 0.85rem;
+}
+
+.funding-row {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.funding-row button {
+  margin-top: 5px;
+  font-size: 0.9rem;
+}
+
+.funding-short, .funding-ready {
+  white-space: nowrap;
+  font-size: 0.92rem;
+}
+
+.funding-short { color: var(--bad); }
+.funding-ready { color: #256246; }
+
+#autopayFundingNote {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  line-height: 1.5;
 }
 
 .metrics-grid {
@@ -786,7 +842,7 @@ body.detail-view-active .topbar {
 
 .statement-sheet-table {
   width: 100%;
-  min-width: 1120px;
+  min-width: 1290px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -818,7 +874,9 @@ body.detail-view-active .topbar {
 .statement-sheet-table th:nth-child(7),
 .statement-sheet-table td:nth-child(7),
 .statement-sheet-table th:nth-child(8),
-.statement-sheet-table td:nth-child(8) {
+.statement-sheet-table td:nth-child(8),
+.statement-sheet-table th:nth-child(9),
+.statement-sheet-table td:nth-child(9) {
   width: 156px;
 }
 
@@ -1087,6 +1145,7 @@ body.detail-view-active .topbar {
 }
 
 .record-title {
+  overflow-wrap: anywhere;
   margin: 0 0 3px;
   font-weight: 800;
 }
@@ -1181,6 +1240,23 @@ body.detail-view-active .topbar {
   gap: 0;
 }
 
+.payment-group {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 0.83rem;
+  color: var(--primary-dark);
+  background: var(--surface-soft);
+}
+
+.statement-status-autopay {
+  background: #e5f3f4;
+  color: #175e65;
+}
+
+#autopayError { color: var(--bad); }
+#cardAutopayHelp { margin: 0; }
+#cardChargeList .record-actions { flex-wrap: wrap; }
+
 .record-amount {
   font-weight: 900;
   text-align: right;
@@ -1259,6 +1335,7 @@ body.detail-view-active .topbar {
 }
 
 .toast {
+  pointer-events: none;
   position: fixed;
   right: 16px;
   top: 14px;
@@ -1400,3 +1477,49 @@ dialog::backdrop {
 
 .installment-amount-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 0.75rem; font-weight: 400; }
 .installment-amount-note { grid-column: 1 / -1; line-height: 1.5; }
+
+#invoicePanel {
+  overflow-wrap: anywhere;
+}
+#invoicePanel input, #invoicePanel select {
+  min-width: 0;
+  max-width: 100%;
+}
+#invoicePanel p, #invoicePanel label, #invoicePanel button {
+  margin-block: 10px;
+}
+#invoicePanel details, .invoice-month, #invoiceSummary {
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+}
+#invoicePanel summary {
+  cursor: pointer;
+  line-height: 1.65;
+}
+#invoicePanel small, .invoice-warning {
+  color: var(--bad);
+}
+#invoicePanel .invoice-check, .invoice-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#invoicePanel .invoice-check input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.invoice-line {
+  justify-content: space-between;
+  font-size: .9rem;
+  padding-block: 6px;
+}
+.invoice-line select {
+  flex: 0 0 7rem;
+}
+#invoiceConfirm {
+  width: 100%;
+}
+#invoicePanel .invoice-month {
+  margin-top: 18px;
+}

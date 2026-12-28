@@ -118,7 +118,7 @@ function summarize(overrides = {}) {
   assert.equal(result.cardDue, 480);
   assert.equal(result.cardDueActual, 480);
   assert.equal(result.cardDueEstimate, 0);
-  assert.equal(result.projected, 51020);
+  assert.equal(result.projected, 51500);
 }
 
 {
@@ -172,7 +172,7 @@ function summarize(overrides = {}) {
   assert.equal(result.cardDue, 0);
   assert.equal(result.cardDueActual, 0);
   assert.equal(result.cardDueEstimate, 0);
-  assert.equal(result.projected, 51020);
+  assert.equal(result.projected, 51500);
 }
 
 {
@@ -248,7 +248,7 @@ function summarize(overrides = {}) {
     ]
   });
 
-  assert.equal(result.spent, 18500);
+  assert.equal(result.spent, 0);
   assert.equal(result.cardDue, 18500);
   assert.equal(result.futureInstallmentBalance, 0);
 }
@@ -282,8 +282,8 @@ function summarize(overrides = {}) {
     ]
   });
 
-  assert.equal(result.spent, 28000);
-  assert.equal(result.projected, 38000);
+  assert.equal(result.spent, 0);
+  assert.equal(result.projected, 66000);
 }
 
 {

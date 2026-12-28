@@ -7,10 +7,10 @@
   <link rel="icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png" sizes="64x64">
   <link rel="shortcut icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/branding/left-icon-v2-192.png">
-  <link rel="manifest" href="./manifest.json?v=20260917-02">
+  <link rel="manifest" href="./manifest.json?v=20261228-03">
   <meta name="theme-color" content="#f3f1ee">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="./css/style.css?v=20260917-02">
+  <link rel="stylesheet" href="./css/style.css?v=20261228-03">
 </head>
 <body>
   <main class="app-shell">
@@ -55,7 +55,7 @@
             const keys = await caches.keys();
             await Promise.all(keys.map((key) => caches.delete(key)));
           }
-          window.location.replace(`${window.location.pathname}?refresh=20260917-02`);
+          window.location.replace(`${window.location.pathname}?refresh=20261228-03`);
         });
       })();
     </script>
@@ -139,6 +139,15 @@
         <div class="attention-list" id="attentionList"></div>
       </section>
 
+      <section class="autopay-panel" id="autopayPanel" aria-labelledby="autopayHeading" hidden>
+        <div class="section-title">
+          <h2 id="autopayHeading">自動扣繳備款</h2>
+          <button type="button" id="showAutopayBills">查看帳單</button>
+        </div>
+        <div id="autopayFunding"></div>
+        <p class="record-meta" id="autopayFundingNote"></p>
+      </section>
+
       <section class="metrics-grid">
         <article class="metric-card">
           <span id="bottomLineLabel">高於底線</span>
@@ -146,8 +155,9 @@
           <small class="metric-detail" id="safetyBreakdown"></small>
         </article>
         <article class="metric-card">
-          <span>卡費繳清後</span>
+          <span>本月支出</span>
           <strong id="spentAmount">$0</strong>
+          <small class="metric-detail" id="unknownPaymentAmount"></small>
         </article>
         <article class="metric-card">
           <span>待收款</span>
@@ -194,6 +204,9 @@
             </button>
             <button class="tab-button" type="button" data-panel="accountPanel">
               <strong>帳戶</strong><span>管理餘額和轉帳</span>
+            </button>
+            <button class="tab-button" type="button" data-panel="invoicePanel">
+              <strong>匯入電子發票</strong><span>批次補記消費，查看每月分類</span>
             </button>
             <button class="tab-button" type="button" data-panel="recordsPanel">
               <strong>所有紀錄</strong><span>查看完整的收支與資金移動</span>
@@ -388,6 +401,13 @@
             繳款日
             <input id="cardPaymentDay" type="number" min="1" max="31" step="1" inputmode="numeric" required>
           </label>
+          <label class="full-width">
+            卡費繳款方式
+            <select id="cardAutopayAccount" aria-describedby="cardAutopayHelp">
+              <option value="">手動繳款</option>
+            </select>
+          </label>
+          <p class="helper-text full-width" id="cardAutopayHelp">已向銀行申請全額自動扣繳的卡片，請選扣款帳戶。設定適用於未繳及新帳單，銀行扣款成功後再確認。</p>
           <button id="cardSubmitButton" class="primary-button full-width" type="submit">新增信用卡</button>
           <button id="cancelCardEdit" class="full-width" type="button" hidden>取消編輯</button>
         </form>
@@ -399,7 +419,7 @@
               <h2>表格式帳單輸入</h2>
             </div>
             <label class="sheet-payment-account">
-              已繳帳戶
+              手動繳款預設帳戶
               <select id="statementSheetPaymentAccount"></select>
             </label>
           </div>
@@ -416,6 +436,7 @@
                   <th>帳單日</th>
                   <th>繳款期限</th>
                   <th>繳款日期</th>
+                  <th>實際扣款帳戶</th>
                 </tr>
               </thead>
               <tbody id="statementSheetRows">
@@ -428,6 +449,7 @@
                   <td><input type="date" data-sheet-date></td>
                   <td><input type="date" data-sheet-due></td>
                   <td><input type="date" data-sheet-paid-date></td>
+                  <td><select data-sheet-payment-account aria-label="實際扣款帳戶"></select></td>
                 </tr>
               </tbody>
               <tfoot>
@@ -440,6 +462,7 @@
                   <td></td>
                   <td></td>
                   <td></td>
+                  <td></td>
                 </tr>
               </tfoot>
             </table>
@@ -449,7 +472,7 @@
             <button class="secondary-button" id="addStatementSheetRowButton" type="button">新增一列</button>
             <button class="primary-button" type="submit">儲存表格帳單</button>
           </div>
-          <p class="helper-text">像試算表一樣填就好；空白列會自動略過，勾選完成繳費的列會同時標記為已繳。</p>
+          <p class="helper-text">請在銀行扣款成功後才勾選「完成繳費」。自動扣繳會帶入各卡的帳戶，可在最右欄調整。手動繳款預設帳戶只套用到新勾選的手動帳單。</p>
         </form>
 
         <form id="openingBillForm" class="form-grid sub-form">
@@ -591,6 +614,29 @@
         <div class="inline-list" id="transferList"></div>
       </section>
 
+      <section class="work-panel" id="invoicePanel">
+        <p class="record-meta" id="invoiceLast"></p>
+        <label>財政部電子發票明細 CSV
+          <input id="invoiceFile" type="file" accept=".csv,text/csv">
+        </label>
+        <p class="record-meta">選檔後先在本機預覽。只儲存確認的明細，不會用載具推定付款方式。</p>
+        <p role="status" id="invoiceMessage"></p>
+        <div id="invoicePreview" hidden>
+          <label>檔案匯出時間（依原檔名帶入）
+            <input id="invoiceStamp" type="datetime-local" step="1">
+          </label>
+          <div id="invoiceSummary"></div>
+          <p class="record-meta">每張發票記一筆，金額已扣除負數明細，備註帶入商品品名。未分類也能直接匯入。</p>
+          <p class="record-meta">尚未確認的配對、異動或金額會略過。之後可重新選檔補入。</p>
+          <button id="invoiceConfirm" class="primary-button" type="button">確認匯入</button>
+          <div id="invoiceRows"></div>
+        </div>
+        <section class="invoice-month">
+          <label>每月消費與發票分類<input id="invoiceMonth" type="month"></label>
+          <div id="invoiceStats"></div>
+        </section>
+      </section>
+
       <section class="work-panel" id="recordsPanel">
         <div class="records-toolbar">
           <input id="recordSearch" type="search" placeholder="搜尋紀錄" aria-label="搜尋紀錄">
@@ -683,8 +729,25 @@
         <button class="primary-button full-width" id="closeSyncResultButton" type="button">好</button>
       </div>
     </dialog>
-    <p class="app-version">v20260917-02</p>
+    <p class="app-version">v20261228-03</p>
   </main>
+
+  <dialog id="autopayDialog" aria-labelledby="autopayDialogTitle">
+    <form id="autopayForm" class="dialog-card">
+      <div>
+        <h2 id="autopayDialogTitle">確認已扣款</h2>
+        <strong id="autopayBill"></strong>
+      </div>
+      <label>實際扣款帳戶<select id="autopayPaidAccount" required></select></label>
+      <label>實際扣款日<input id="autopayPaidDate" type="date" required></label>
+      <p class="record-meta">請先核對銀行扣款紀錄。確認後，Left. 會更新帳戶餘額並將這筆移至已繳紀錄。</p>
+      <p class="record-meta danger" id="autopayError" role="alert" hidden></p>
+      <div class="button-row">
+        <button class="secondary-button" type="button" id="cancelAutopay">取消</button>
+        <button class="primary-button" type="submit">確認已扣款</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="editDialog">
     <form id="editForm" method="dialog" class="dialog-card">
@@ -709,14 +772,16 @@
     </form>
   </dialog>
 
-  <script src="./js/config.js?v=20260917-02"></script>
+  <script src="./js/config.js?v=20261228-03"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"></script>
   <script>
     if (!window.supabase) {
       document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"><\/script>');
     }
   </script>
-  <script src="./js/budget.js?v=20260917-02"></script>
-  <script src="./js/app.js?v=20260917-02"></script>
+  <script src="./js/budget.js?v=20261228-03"></script>
+  <script src="./js/invoices.js?v=20261228-03"></script>
+  <script src="./js/invoice-ui.js?v=20261228-03"></script>
+  <script src="./js/app.js?v=20261228-03"></script>
 </body>
 </html>

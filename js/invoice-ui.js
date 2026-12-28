@@ -1,0 +1,241 @@
+"use strict";
+window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, currentMonth, refresh, ledgerRows }) {
+  const I = window.LeftInvoices;
+  const labels = { new: "新增", existing: "已存在", pending: "待確認", changed: "異動", invalid: "無法解析" };
+  const file = $("invoiceFile"), stamp = $("invoiceStamp");
+  const preview = $("invoicePreview"), rows = $("invoiceRows"), summary = $("invoiceSummary");
+  const confirm = $("invoiceConfirm"), month = $("invoiceMonth"), stats = $("invoiceStats");
+  const message = $("invoiceMessage");
+  let entries = [], parsed, ledger, owner, busy = false;
+  const price = n => n == null ? "金額未明" : money(n);
+  const line = (name, value) => `<div class="invoice-line"><span>${esc(name)}</span><strong>${esc(value)}</strong></div>`;
+  const range = r => r.from ? r.from + " ～ " + r.to : "無有效日期";
+  const outcome = r => `新增 ${r.added}、連結 ${r.linked}、更新 ${r.changed}、已存在 ${r.existing}、略過 ${r.skipped}`;
+  const options = selected => ["", ...I.categories].map(c =>
+    `<option value="${c}" ${c === selected ? "selected" : ""}>${c || "未分類"}</option>`).join("");
+
+  function detail(inv, editable) {
+    return inv.items.map((i, n) => `
+      <div class="invoice-line">
+        <span>${esc(i.name || "品名未提供")}${i.quantity != null ? " × " + esc(String(i.quantity)) : ""}
+          ${i.price != null ? " · 單價 " + esc(String(i.price)) : ""} · ${esc(String(i.amount ?? "—"))} 元</span>
+        ${editable && i.amount > 0 && inv.amount !== 0
+          ? `<select aria-label="第 ${n + 1} 項分類" data-category="${n}">${options(i.category)}</select>`
+          : esc(i.category || (i.amount < 0 ? "折抵" : ""))}
+      </div>`).join("") +
+      (inv.amount !== null && inv.total > inv.amount && !inv.voided ? line("折讓", money(inv.total - inv.amount)) : "");
+  }
+
+  function renderStats() {
+    const { invoices, totals, total, unknown } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
+    stats.innerHTML = line("當月總支出", money(total)) +
+      Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([k, v]) => line(k, money(v))).join("") +
+      `<p class="record-meta">按記帳日統計，代墊只計自己負擔的部分。折扣與折讓按品項金額比例分攤。</p>
+      ${unknown ? `<p class="record-meta">含付款方式未知 ${money(unknown)}，已計入支出，尚未扣帳戶或增加卡費。可到「所有紀錄」編輯付款方式。</p>` : ""}
+      <h3>本月發票 · ${invoices.length} 張</h3>` +
+      invoices.map(t => {
+        const inv = t.invoice_data;
+        return `<details data-saved="${esc(t.id)}"><summary>${esc(t.title)} · ${price(inv.amount)}
+          ${inv.voided ? "已作廢" : I.needsCategory(inv) ? "待分類" : ""}</summary>
+          <p class="record-meta">${esc(inv.date)} · ${esc(inv.seller)} · ${esc(inv.number)} · ${esc(inv.status)} · 入帳 ${money(t.amount)}</p>
+          ${detail(inv, true)}
+          ${inv.amount ? '<button type="button" class="secondary-button" data-save>儲存分類</button>' : ""}
+        </details>`;
+      }).join("");
+  }
+
+  function reset() {
+    preview.hidden = true;
+    rows.replaceChildren();
+    summary.replaceChildren();
+    entries = [];
+    parsed = ledger = null;
+    message.textContent = "";
+  }
+
+  function render() {
+    if (owner !== state.user.id) {
+      reset();
+      owner = state.user.id;
+      month.value = currentMonth();
+    }
+    const last = state.settings?.last_invoice_import;
+    $("invoiceLast").textContent = last
+      ? "上次成功匯入 " + new Date(last.at).toLocaleString("zh-TW") + " · " + range(last) + " · " + outcome(last)
+      : "尚無匯入紀錄";
+    renderStats();
+  }
+
+  function card(e, n) {
+    const inv = e.inv;
+    if (e.reason) return `<p class="invoice-warning">${labels[e.type]} · ${esc(e.reason)} · ${price(e.amount)}</p>`;
+    const old = e.row?.invoice_data;
+    const preserve = e.row && (e.row.kind !== "expense" || Number(e.row.gross_amount) !== old.amount);
+    return `<details data-entry="${n}">
+      <summary>${labels[e.type]} · <span data-note>${esc(e.title)}</span> · ${price(inv.amount)} <small></small></summary>
+      <p class="record-meta">${esc(inv.date)} · ${esc(inv.seller)} · ${esc(inv.number)} · ${esc(inv.status)} · 折讓 ${esc(inv.allowance)}</p>
+      ${e.needsNet ? `<label>請核對折讓後實付額（原總額 ${money(inv.total)}）
+        <input type="number" min="0" max="${inv.total}" step="1" data-net value="${inv.amount ?? ""}"></label>` : ""}
+      ${e.plan ? `<p class="invoice-warning">與分期「${esc(e.plan.title)}」總額相同。如果已分期記帳，請略過，避免整筆再計一次。</p>` : ""}
+      ${e.matches.length || e.plan ? `<label>可能已記帳，請選擇處理方式<select data-choice>
+        <option value="">尚未決定</option>
+        ${e.matches.map(t => `<option value="${esc(t.id)}">連結 ${esc(t.date)} · ${esc(t.title)} · ${money(t.gross_amount)}</option>`).join("")}
+        <option value="new">另行新增</option><option value="skip">略過</option>
+      </select></label>` : ""}
+      ${e.type === "changed" ? `<label class="invoice-check"><input type="checkbox" data-change>
+        確認異動（原為 ${esc(old.status)} ${money(old.amount)}）${preserve ? "，只更新發票，保留原分攤或手動金額" : "，同步更新消費金額"}</label>` : ""}
+      ${detail(inv, e.type !== "existing")}
+    </details>`;
+  }
+
+  function updateSummary() {
+    const operations = entries.map(I.operation);
+    const targets = operations.filter(o => o?.action === "link").map(o => o.id);
+    const duplicate = new Set(targets).size !== targets.length;
+    const changes = operations.filter(o => o && o.action !== "touch").length;
+    summary.innerHTML = `<p class="record-meta">發票日期 ${esc(range(parsed))}</p>` +
+      Object.entries(labels).map(([key, name]) => {
+        const set = entries.filter(e => e.type === key);
+        const amount = set.reduce((sum, e) => sum + (e.amount ?? 0), 0);
+        const missing = set.filter(e => e.amount == null).length;
+        return line(name + " · " + set.length + " 筆", money(amount) + (missing ? " ＋ " + missing + " 筆未明" : ""));
+      }).join("") +
+      (duplicate ? '<p class="invoice-warning">同一筆手動消費不能連結多張發票。</p>' : "") +
+      (!stamp.value ? '<p class="invoice-warning">請補上匯出時間，才能確認新舊順序。</p>' : "");
+    rows.querySelectorAll("[data-entry]").forEach(el => {
+      const n = el.dataset.entry;
+      const e = entries[n], action = operations[n]?.action;
+      el.querySelector("small").textContent = e.type === "existing" ? "" :
+        action ? { insert: "將新增", link: "將連結", update: "將更新" }[action] :
+          e.choice === "skip" ? "略過" : (e.matches.length || e.plan) && !e.choice ? "請選配對" :
+            e.needsNet && e.amount == null ? "請核對金額" : "待確認";
+    });
+    confirm.textContent = changes ? "確認匯入 " + changes + " 筆" : "確認比對結果（無新增）";
+    confirm.disabled = duplicate || !stamp.value || (!changes && !entries.some(e => e.type === "existing"));
+  }
+
+  function plan() {
+    if (!parsed) return;
+    const time = stamp.value.length === 16 ? stamp.value + ":00" : stamp.value;
+    entries = I.preview(parsed, ledger, time, state.installmentPlans);
+    entries.sort((a,b) => ["changed","pending","invalid","new","existing"].indexOf(a.type) -
+      ["changed","pending","invalid","new","existing"].indexOf(b.type));
+    rows.innerHTML = entries.map(card).join("");
+    preview.hidden = false;
+    updateSummary();
+  }
+
+  async function run(work) {
+    if (busy) return;
+    busy = true;
+    file.disabled = preview.inert = stats.inert = true;
+    const user = owner;
+    try {
+      await work(user);
+    } catch {
+      message.textContent = "無法確認寫入結果，請重新整理後再選檔比對。重試不會重複入帳。";
+    } finally {
+      busy = false;
+      file.disabled = preview.inert = stats.inert = false;
+    }
+  }
+
+  file.addEventListener("change", () => run(async user => {
+    const selected = file.files[0];
+    file.value = "";
+    reset();
+    if (!selected) return;
+    message.textContent = "正在核對發票與帳本…";
+    try {
+      parsed = I.parse(new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer()));
+      stamp.value = I.fileStamp(selected.name);
+      stamp.readOnly = !!stamp.value;
+    } catch {
+      message.textContent = "無法解析檔案。請選擇財政部原始 UTF-8 明細 CSV，檢查欄名與引號。未寫入帳本。";
+      return;
+    }
+    const result = await ledgerRows("transactions");
+    if (result.error || user !== state.user?.id) {
+      message.textContent = "無法讀取帳本，未寫入資料。";
+      return;
+    }
+    ledger = result.data;
+    message.textContent = "";
+    plan();
+  }));
+  stamp.addEventListener("change", plan);
+  month.addEventListener("change", renderStats);
+  rows.addEventListener("change", ({ target }) => {
+    const el = target.closest("[data-entry]");
+    if (!el) return;
+    const n = el.dataset.entry, e = entries[n];
+    if (target.hasAttribute("data-choice")) {
+      e.choice = target.value;
+      el.querySelector("[data-note]").textContent = e.matches.find(t => t.id === e.choice)?.title || e.title;
+    }
+    if (target.hasAttribute("data-change")) e.confirmed = target.checked;
+    if (target.hasAttribute("data-category")) {
+      Object.assign(e.inv.items[target.dataset.category], { category: target.value, manual: true });
+    }
+    if (target.hasAttribute("data-net")) {
+      e.amount = e.inv.amount = target.value && target.validity.valid ? Number(target.value) : null;
+      e.choice = "";
+      e.confirmed = false;
+      if (!e.row) {
+        e.matches = I.candidates(e.inv, ledger);
+        e.plan = state.installmentPlans.find(p => Number(p.total_amount) === e.amount);
+      }
+      el.outerHTML = card(e, n).replace("<details ", "<details open ");
+    }
+    updateSummary();
+  });
+
+  confirm.addEventListener("click", () => run(async user => {
+    if (user !== state.user?.id || confirm.disabled) return;
+    const ops = entries.map(I.operation).filter(Boolean);
+    const existing = entries.filter(e => e.type === "existing").length;
+    const skipped = entries.length - existing - ops.filter(o => o.action !== "touch").length;
+    const report = { from: parsed.from, to: parsed.to, existing, skipped };
+    message.textContent = "正在匯入…";
+    const { data, error } = await client.rpc("import_invoices", { p_operations: ops, p_report: report });
+    if (error || !data?.at) {
+      message.textContent = "匯入未完成。請確認已套用資料庫更新，重新選檔比對後再試。";
+      return;
+    }
+    month.value = parsed.to.slice(0, 7);
+    reset();
+    try {
+      await refresh();
+      message.textContent = "比對完成 · " + outcome(data) + (skipped ? "。略過項目可重新選檔處理。" : "");
+    } catch {
+      message.textContent = "資料庫已寫入，但畫面更新失敗，請重新整理。";
+    }
+  }));
+
+  stats.addEventListener("click", ({target}) => {
+    if (!target.hasAttribute("data-save")) return;
+    run(async user => {
+      const panel = target.closest("[data-saved]");
+      const t = state.accountBalanceTransactions.find(r => r.id === panel.dataset.saved);
+      const invoice_data = structuredClone(t.invoice_data);
+      panel.querySelectorAll("[data-category]").forEach(input => {
+        const item = invoice_data.items[input.dataset.category];
+        if (item.category !== input.value) Object.assign(item, { category: input.value, manual: true });
+      });
+      const result = await client.from("transactions").update({ invoice_data })
+        .eq("user_id", user).eq("id", t.id).eq("updated_at", t.updated_at).select("id").single();
+      if (result.error || !result.data) {
+        target.textContent = "儲存失敗，請重新整理";
+        return;
+      }
+      reset();
+      await refresh();
+      message.textContent = "分類已更新。";
+    });
+  });
+  function showMonth() {
+    month.value = currentMonth();
+    renderStats();
+  }
+  return { render, showMonth };
+};
