@@ -1669,3 +1669,53 @@ dialog::backdrop {
   background: #f7efe3;
   color: #8b5a2b;
 }
+.record-badge-payment {
+  background: var(--surface-strong);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.records-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.records-batch-bar .record-meta {
+  margin: 0;
+}
+.records-batch-toggle {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+#recordBatchBox .invoice-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#recordBatchBox .invoice-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+}
+#recordBatchBox .form-grid {
+  margin-bottom: 10px;
+}
+#recordBatchMessage {
+  margin: 8px 0 0;
+}
+.record-batch-check {
+  width: 18px;
+  height: 18px;
+  margin: 0 2px 0 0;
+  flex-shrink: 0;
+}
+.record-item.is-batch-selectable {
+  cursor: pointer;
+}
+.record-item.is-batch-selected {
+  border-color: var(--accent);
+  background: #fbf8f4;
+}

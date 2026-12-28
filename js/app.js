@@ -40,7 +40,13 @@
     historyIncomeRecords: [],
     historyReimbursements: [],
     historyLoaded: false,
-    passwordRecovery: false
+    passwordRecovery: false,
+    recordBatch: {
+      active: false,
+      auto: false,
+      selectedIds: new Set(),
+      editableRows: []
+    }
   };
 
   const $ = (id) => document.getElementById(id);
@@ -687,24 +693,98 @@
     updateNotificationSetup().catch((error) => console.warn("Notification setup check failed", error));
   }
 
+  function syncRecordBatchMethodFields() {
+    const method = $("recordBatchMethod")?.value || "credit_card";
+    const cardLabel = $("recordBatchCardLabel");
+    const accountLabel = $("recordBatchAccountLabel");
+    if (cardLabel) cardLabel.hidden = method !== "credit_card";
+    if (accountLabel) accountLabel.hidden = method !== "account";
+  }
+
+  function updateRecordBatchUI() {
+    const bar = $("recordBatchBar");
+    const box = $("recordBatchBox");
+    const summary = $("recordBatchSummary");
+    const toggle = $("recordBatchToggle");
+    const heading = $("recordBatchHeading");
+    const allBox = $("recordBatchAll");
+    const applyBtn = $("recordBatchApply");
+    const message = $("recordBatchMessage");
+    const typeFilter = $("recordTypeFilter")?.value || "all";
+    const editableRows = state.recordBatch.editableRows || [];
+    const total = editableRows.length;
+    const active = state.recordBatch.active && total > 0;
+    const selectedCount = editableRows.filter((row) => state.recordBatch.selectedIds.has(row.id)).length;
+
+    if (bar) bar.hidden = total === 0;
+    if (box) box.hidden = !active;
+    if (toggle) toggle.textContent = active ? "完成批次" : "批次改付款";
+    if (summary) {
+      if (active) {
+        summary.textContent = `已勾選 ${selectedCount} / ${total} 筆`;
+      } else if (typeFilter === "unknown_payment") {
+        summary.textContent = `${total} 筆待指定付款方式`;
+      } else {
+        summary.textContent = `${total} 筆支出可批次改付款`;
+      }
+    }
+    if (heading) heading.textContent = `批次修改付款方式（已選 ${selectedCount} / ${total} 筆）`;
+    if (allBox) {
+      allBox.checked = total > 0 && selectedCount === total;
+      allBox.indeterminate = selectedCount > 0 && selectedCount < total;
+    }
+    if (applyBtn) {
+      applyBtn.textContent = `套用至已勾選（${selectedCount} 筆）`;
+      applyBtn.disabled = selectedCount === 0;
+    }
+    if (!active && message) {
+      message.textContent = "";
+      message.hidden = true;
+    }
+    syncRecordBatchMethodFields();
+  }
+
   function renderTransactions() {
     const list = $("recordList");
+    const cardsById = new Map(state.creditCards.map((card) => [card.id, card]));
+    const accountsById = new Map(state.accounts.map((account) => [account.id, account]));
+    const paymentInfo = (row) => {
+      if (row.invoice_data?.voided) return { label: "", badgeClass: "" };
+      if (row.payment_method === "unknown") {
+        return { label: "付款方式未知", badgeClass: "record-badge-unknown" };
+      }
+      if (row.payment_method === "credit_card") {
+        const card = cardsById.get(row.credit_card_id);
+        return { label: card ? cardDisplayName(card) : "信用卡", badgeClass: "record-badge-payment" };
+      }
+      if (row.account_id) {
+        const account = accountsById.get(row.account_id);
+        return { label: account ? account.name : "帳戶", badgeClass: "record-badge-payment" };
+      }
+      return { label: "現金", badgeClass: "record-badge-payment" };
+    };
     const transactionRows = [...state.transactions]
       .filter((row) => row.kind === "expense" || row.kind === "advance")
-      .map((row) => ({
-        ...row,
-        activityKind: "transaction",
-        activityType: row.kind === "advance" ? "代墊" : "支出",
-        activityMeta: row.invoice_data ? [
-          row.invoice_data.number,
-          row.invoice_data.voided ? "已作廢" : "",
-          row.payment_method === "unknown" && !row.invoice_data.voided ? "付款方式未知" : ""
-        ].filter(Boolean).join(" · ") : "",
-        activityDate: row.date,
-        activityTitle: row.title || (row.kind === "advance" ? "代墊" : "一般支出"),
-        activityAmount: row.amount,
-        amountPrefix: "−"
-      }));
+      .map((row) => {
+        const payment = paymentInfo(row);
+        return {
+          ...row,
+          activityKind: "transaction",
+          activityType: row.kind === "advance" ? "代墊" : "支出",
+          paymentLabel: payment.label,
+          paymentBadgeClass: payment.badgeClass,
+          batchEditable: !row.invoice_data?.voided && toNumber(row.gross_amount || row.amount) > 0,
+          activityMeta: row.invoice_data ? [
+            row.invoice_data.number,
+            row.invoice_data.voided ? "已作廢" : "",
+            row.payment_method === "unknown" && !row.invoice_data.voided ? "付款方式未知" : ""
+          ].filter(Boolean).join(" · ") : "",
+          activityDate: row.date,
+          activityTitle: row.title || (row.kind === "advance" ? "代墊" : "一般支出"),
+          activityAmount: row.amount,
+          amountPrefix: "−"
+        };
+      });
     const incomeRows = state.incomeRecords.map((row) => ({
       ...row,
       activityKind: "income",
@@ -724,7 +804,6 @@
       activityAmount: row.amount,
       amountPrefix: ""
     }));
-    const accountsById = new Map(state.accounts.map((account) => [account.id, account]));
     const transferRows = state.accountTransfers.map((row) => ({
       ...row,
       activityKind: "transfer",
@@ -746,9 +825,17 @@
         && !row.invoice_data?.voided;
       const matchesType = typeFilter === "all"
         || (typeFilter === "unknown_payment" ? isUnknownPayment : row.activityKind === typeFilter);
-      const searchable = `${row.activityTitle || ""} ${row.activityType || ""} ${row.activityMeta || ""} ${isUnknownPayment ? "付款方式未知" : ""}`.toLocaleLowerCase("zh-Hant");
+      const searchable = `${row.activityTitle || ""} ${row.activityType || ""} ${row.paymentLabel || ""} ${row.activityMeta || ""}`.toLocaleLowerCase("zh-Hant");
       return matchesType && (!searchText || searchable.includes(searchText));
     });
+    const editableRows = filteredRows.filter((row) => row.activityKind === "transaction" && row.batchEditable);
+    state.recordBatch.editableRows = editableRows;
+    if (!editableRows.length && state.recordBatch.active) {
+      state.recordBatch.active = false;
+      state.recordBatch.auto = false;
+      state.recordBatch.selectedIds.clear();
+    }
+    updateRecordBatchUI();
 
     if (!allRows.length) {
       list.innerHTML = '<p class="empty-state">還沒有紀錄。記下第一筆收入或支出吧。</p>';
@@ -768,6 +855,7 @@
       return `${dateStr}（週${weekday}）`;
     };
 
+    const batchActive = state.recordBatch.active && editableRows.length > 0;
     const renderRow = (row, showActions, includeDate) => {
       let actions = "";
       if (showActions && row.activityKind === "transaction") {
@@ -780,12 +868,18 @@
         actions = `<button type="button" data-delete-transfer="${row.id}">刪除</button>`;
       }
 
+      const canBatch = showActions && batchActive && row.activityKind === "transaction" && row.batchEditable;
+      const isSelected = canBatch && state.recordBatch.selectedIds.has(row.id);
+      const checkbox = canBatch
+        ? `<input type="checkbox" class="record-batch-check" data-record-batch="${row.id}" aria-label="選取 ${escapeHtml(row.activityTitle)}" ${isSelected ? "checked" : ""}>`
+        : "";
       const badgeKind = row.activityKind === "transaction"
         ? (row.kind === "advance" ? "advance" : "expense")
         : row.activityKind;
       const badges = [
+        checkbox,
         `<span class="record-badge record-badge-${badgeKind}">${escapeHtml(row.activityType)}</span>`,
-        row.payment_method === "unknown" && !row.invoice_data?.voided ? '<span class="record-badge record-badge-unknown">付款方式未知</span>' : ""
+        row.paymentLabel ? `<span class="record-badge ${row.paymentBadgeClass}">${escapeHtml(row.paymentLabel)}</span>` : ""
       ].filter(Boolean).join("");
 
       const cleanMeta = row.invoice_data
@@ -797,8 +891,14 @@
         row.kind === "advance" ? `總金額 ${money(row.gross_amount)}` : ""
       ].filter(Boolean).join(" · ");
 
+      const itemClasses = [
+        "record-item",
+        canBatch ? "is-batch-selectable" : "",
+        isSelected ? "is-batch-selected" : ""
+      ].filter(Boolean).join(" ");
+
       return `
-      <article class="record-item">
+      <article class="${itemClasses}"${canBatch ? ` data-record-batch-item="${row.id}"` : ""}>
         <div>
           <div class="record-title-row">${badges}<p class="record-title">${escapeHtml(row.activityTitle)}</p></div>
           ${details ? `<p class="record-meta">${escapeHtml(details)}</p>` : ""}
@@ -1088,9 +1188,14 @@
       ? activeCards.map((card) => `<option value="${card.id}">${escapeHtml(cardDisplayName(card))}</option>`).join("")
       : '<option value="">請先新增信用卡</option>';
 
-    ["expenseCardSelect", "advanceCardSelect", "openingBillCardSelect", "installmentCardSelect", "cardFeeCardSelect", "subscriptionCardSelect", "editCardSelect"].forEach((id) => {
+    ["expenseCardSelect", "advanceCardSelect", "openingBillCardSelect", "installmentCardSelect", "cardFeeCardSelect", "subscriptionCardSelect", "editCardSelect", "recordBatchCard"].forEach((id) => {
       const select = $(id);
-      if (select) select.innerHTML = options;
+      if (!select) return;
+      const prev = select.value;
+      select.innerHTML = options;
+      if (id === "recordBatchCard" && prev && activeCards.some((card) => card.id === prev)) {
+        select.value = prev;
+      }
     });
     document.querySelectorAll("[data-sheet-card]").forEach((select) => {
       const value = select.value;
@@ -1112,9 +1217,14 @@
       ? activeAccounts.map((account) => `<option value="${account.id}"${account.id === preferredIncomeAccount?.id ? " selected" : ""}>${escapeHtml(account.name)}</option>`).join("")
       : options;
 
-    ["expenseAccountSelect", "advanceAccountSelect", "incomeAccountSelect", "transferFromSelect", "transferToSelect", "subscriptionAccountSelect", "editAccountSelect"].forEach((id) => {
+    ["expenseAccountSelect", "advanceAccountSelect", "incomeAccountSelect", "transferFromSelect", "transferToSelect", "subscriptionAccountSelect", "editAccountSelect", "recordBatchAccount"].forEach((id) => {
       const select = $(id);
-      if (select) select.innerHTML = id === "incomeAccountSelect" ? incomeOptions : options;
+      if (!select) return;
+      const prev = select.value;
+      select.innerHTML = id === "incomeAccountSelect" ? incomeOptions : options;
+      if (id === "recordBatchAccount" && prev && activeAccounts.some((account) => account.id === prev)) {
+        select.value = prev;
+      }
     });
     const statementPaymentSelect = $("statementSheetPaymentAccount");
     if (statementPaymentSelect) {
@@ -4004,9 +4114,13 @@
   async function applyInvoicePayment(txRows, { method, cardId = null, accountId = null }) {
     if (!["cash", "account", "credit_card"].includes(method)) return;
     if (method === "credit_card" && !cardId) throw new Error("請選擇信用卡");
+    if (method === "account" && !accountId) throw new Error("請選擇扣款帳戶");
     const dbMethod = method === "account" ? "cash" : method;
     for (const tx of txRows) {
       const amount = toNumber(tx.amount);
+      const grossAmount = tx.kind === "advance"
+        ? Math.max(toNumber(tx.gross_amount), amount)
+        : amount;
       const { error } = await client
         .from("transactions")
         .update({
@@ -4017,19 +4131,35 @@
         .eq("id", tx.id)
         .eq("user_id", state.user.id);
       if (error) throw error;
-      if (method === "credit_card" && amount > 0) {
+      if (method === "credit_card" && grossAmount > 0) {
+        const sourceType = tx.kind === "advance" ? "advance" : "general";
+        const chargeTitle = tx.title || (tx.kind === "advance" ? "代墊" : "電子發票");
         const existing = state.cardCharges.find((charge) => charge.transaction_id === tx.id);
-        if (!existing) {
+        if (existing) {
+          const { error: chargeError } = await client
+            .from("credit_card_charges")
+            .update({
+              card_id: cardId,
+              source_type: sourceType,
+              amount: grossAmount,
+              title: chargeTitle,
+              charge_date: tx.date,
+              due_date: getCardDueDate(cardId, tx.date)
+            })
+            .eq("transaction_id", tx.id)
+            .eq("user_id", state.user.id);
+          if (chargeError) throw chargeError;
+        } else {
           const { error: chargeError } = await client.from("credit_card_charges").insert({
             user_id: state.user.id,
             cycle_id: tx.cycle_id || state.cycle?.id,
             card_id: cardId,
             transaction_id: tx.id,
-            source_type: "general",
-            title: tx.title || "電子發票",
+            source_type: sourceType,
+            title: chargeTitle,
             charge_date: tx.date,
             due_date: getCardDueDate(cardId, tx.date),
-            amount,
+            amount: grossAmount,
             status: "pending"
           });
           if (chargeError) throw chargeError;
@@ -4299,6 +4429,7 @@
     }));
 
     $("allRecordList").addEventListener("click", wrap(async (event) => {
+      if (event.target.closest("[data-record-batch]")) return;
       const editId = event.target.closest("[data-edit]")?.dataset.edit;
       const deleteId = event.target.closest("[data-delete]")?.dataset.delete;
       const deleteIncomeId = event.target.closest("[data-delete-income]")?.dataset.deleteIncome;
@@ -4311,9 +4442,115 @@
       else if (receivedId) await markReceived(receivedId);
       else if (deleteReimbursementId) await deleteReimbursement(deleteReimbursementId);
       else if (deleteTransferId) await deleteTransfer(deleteTransferId);
+      else if (state.recordBatch.active) {
+        const card = event.target.closest("[data-record-batch-item]");
+        if (!card || event.target.closest("button, a, input, select, label")) return;
+        const id = card.dataset.recordBatchItem;
+        const checkbox = card.querySelector("[data-record-batch]");
+        const nextChecked = !state.recordBatch.selectedIds.has(id);
+        if (nextChecked) state.recordBatch.selectedIds.add(id);
+        else state.recordBatch.selectedIds.delete(id);
+        if (checkbox) checkbox.checked = nextChecked;
+        card.classList.toggle("is-batch-selected", nextChecked);
+        updateRecordBatchUI();
+      }
     }));
+    $("allRecordList").addEventListener("change", (event) => {
+      const box = event.target.closest("[data-record-batch]");
+      if (!box) return;
+      const id = box.dataset.recordBatch;
+      if (box.checked) state.recordBatch.selectedIds.add(id);
+      else state.recordBatch.selectedIds.delete(id);
+      box.closest("[data-record-batch-item]")?.classList.toggle("is-batch-selected", box.checked);
+      updateRecordBatchUI();
+    });
     $("recordSearch").addEventListener("input", renderTransactions);
-    $("recordTypeFilter").addEventListener("change", renderTransactions);
+    $("recordTypeFilter").addEventListener("change", () => {
+      const value = $("recordTypeFilter").value;
+      if (value === "unknown_payment") {
+        state.recordBatch.active = true;
+        state.recordBatch.auto = true;
+        state.recordBatch.selectedIds.clear();
+        renderTransactions();
+        state.recordBatch.editableRows.forEach((row) => state.recordBatch.selectedIds.add(row.id));
+        renderTransactions();
+        return;
+      }
+      if (state.recordBatch.auto) {
+        state.recordBatch.active = false;
+        state.recordBatch.auto = false;
+        state.recordBatch.selectedIds.clear();
+      }
+      renderTransactions();
+    });
+    $("recordBatchToggle")?.addEventListener("click", () => {
+      const nextActive = !state.recordBatch.active;
+      state.recordBatch.active = nextActive;
+      state.recordBatch.auto = false;
+      state.recordBatch.selectedIds.clear();
+      if (nextActive && $("recordTypeFilter")?.value === "unknown_payment") {
+        state.recordBatch.editableRows.forEach((row) => state.recordBatch.selectedIds.add(row.id));
+      }
+      renderTransactions();
+    });
+    $("recordBatchMethod")?.addEventListener("change", () => {
+      syncRecordBatchMethodFields();
+      const msg = $("recordBatchMessage");
+      if (msg) {
+        msg.textContent = "";
+        msg.hidden = true;
+      }
+    });
+    $("recordBatchAll")?.addEventListener("change", (event) => {
+      const checked = event.target.checked;
+      state.recordBatch.editableRows.forEach((row) => {
+        if (checked) state.recordBatch.selectedIds.add(row.id);
+        else state.recordBatch.selectedIds.delete(row.id);
+      });
+      $("allRecordList")?.querySelectorAll("[data-record-batch]").forEach((box) => {
+        box.checked = checked;
+        box.closest("[data-record-batch-item]")?.classList.toggle("is-batch-selected", checked);
+      });
+      updateRecordBatchUI();
+    });
+    $("recordBatchApply")?.addEventListener("click", wrap(async () => {
+      const msg = $("recordBatchMessage");
+      const showBatchError = (text) => {
+        if (!msg) return;
+        msg.textContent = text;
+        msg.hidden = !text;
+      };
+      showBatchError("");
+      const method = $("recordBatchMethod")?.value || "credit_card";
+      const cardId = method === "credit_card" ? ($("recordBatchCard")?.value || null) : null;
+      const accountId = method === "account" ? ($("recordBatchAccount")?.value || null) : null;
+      if (method === "credit_card" && !cardId) {
+        showBatchError("請先到「信用卡與帳單」建立信用卡，才能指定為信用卡付款。");
+        return;
+      }
+      if (method === "account" && !accountId) {
+        showBatchError("請先到「帳戶」建立帳戶，或改選「現金」。");
+        return;
+      }
+      const targets = state.recordBatch.editableRows.filter((row) => state.recordBatch.selectedIds.has(row.id));
+      if (!targets.length) return;
+      const applyBtn = $("recordBatchApply");
+      applyBtn.disabled = true;
+      applyBtn.textContent = "更新中…";
+      try {
+        await applyInvoicePayment(targets, { method, cardId, accountId });
+        state.recordBatch.selectedIds.clear();
+        if ($("recordTypeFilter")?.value !== "unknown_payment") {
+          state.recordBatch.active = false;
+          state.recordBatch.auto = false;
+        }
+        showToast(`已更新 ${targets.length} 筆付款方式`);
+        await refresh();
+      } catch (error) {
+        showBatchError(error?.message || "無法更新付款方式");
+        updateRecordBatchUI();
+      }
+    }));
 
     $("reimbursementList").addEventListener("click", wrap(async (event) => {
       const receivedId = event.target.dataset.received;

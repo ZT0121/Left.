@@ -7,10 +7,10 @@
   <link rel="icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png" sizes="64x64">
   <link rel="shortcut icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/branding/left-icon-v2-192.png">
-  <link rel="manifest" href="./manifest.json?v=20261228-07">
+  <link rel="manifest" href="./manifest.json?v=20261228-08">
   <meta name="theme-color" content="#f3f1ee">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="./css/style.css?v=20261228-07">
+  <link rel="stylesheet" href="./css/style.css?v=20261228-08">
 </head>
 <body>
   <main class="app-shell">
@@ -55,7 +55,7 @@
             const keys = await caches.keys();
             await Promise.all(keys.map((key) => caches.delete(key)));
           }
-          window.location.replace(`${window.location.pathname}?refresh=20261228-07`);
+          window.location.replace(`${window.location.pathname}?refresh=20261228-08`);
         });
       })();
     </script>
@@ -671,6 +671,36 @@
             <option value="transfer">轉帳與儲值</option>
           </select>
         </div>
+        <div class="records-batch-bar" id="recordBatchBar" hidden>
+          <span class="record-meta" id="recordBatchSummary"></span>
+          <button class="secondary-button records-batch-toggle" id="recordBatchToggle" type="button">批次改付款</button>
+        </div>
+        <div class="invoice-batch-box" id="recordBatchBox" hidden>
+          <div class="invoice-batch-header">
+            <strong id="recordBatchHeading">批次修改付款方式</strong>
+            <label class="invoice-check"><input type="checkbox" id="recordBatchAll">全選</label>
+          </div>
+          <div class="form-grid">
+            <label class="full-width">
+              付款方式
+              <select id="recordBatchMethod">
+                <option value="credit_card">信用卡</option>
+                <option value="cash">現金</option>
+                <option value="account">帳戶／轉帳</option>
+              </select>
+            </label>
+            <label class="full-width" id="recordBatchCardLabel">
+              刷哪張信用卡
+              <select id="recordBatchCard"></select>
+            </label>
+            <label class="full-width" id="recordBatchAccountLabel" hidden>
+              扣款帳戶
+              <select id="recordBatchAccount"></select>
+            </label>
+          </div>
+          <button class="primary-button full-width" id="recordBatchApply" type="button" disabled>套用至已勾選（0 筆）</button>
+          <p class="record-meta danger" id="recordBatchMessage" role="alert" hidden></p>
+        </div>
         <div class="record-list" id="allRecordList"></div>
       </section>
 
@@ -742,7 +772,7 @@
     </section>
 
     <div class="toast" id="toast" hidden></div>
-    <p class="app-version">v20261228-07</p>
+    <p class="app-version">v20261228-08</p>
   </main>
 
   <dialog id="autopayDialog" aria-labelledby="autopayDialogTitle">
@@ -785,16 +815,16 @@
     </form>
   </dialog>
 
-  <script src="./js/config.js?v=20261228-07"></script>
+  <script src="./js/config.js?v=20261228-08"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"></script>
   <script>
     if (!window.supabase) {
       document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"><\/script>');
     }
   </script>
-  <script src="./js/budget.js?v=20261228-07"></script>
-  <script src="./js/invoices.js?v=20261228-07"></script>
-  <script src="./js/invoice-ui.js?v=20261228-07"></script>
-  <script src="./js/app.js?v=20261228-07"></script>
+  <script src="./js/budget.js?v=20261228-08"></script>
+  <script src="./js/invoices.js?v=20261228-08"></script>
+  <script src="./js/invoice-ui.js?v=20261228-08"></script>
+  <script src="./js/app.js?v=20261228-08"></script>
 </body>
 </html>
