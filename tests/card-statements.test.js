@@ -248,6 +248,15 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   assert.equal(subCtx.getSubscriptionCardEstimateRows().filter(r => r.id === 'subscription:fx:2026-12').length, 1);
   subCtx.state.cardCharges.push({ source_type: 'general', card_id: 'cathay', charge_date: '2026-12-16', title: '電子發票', amount: 690, status: 'pending' });
   assert.equal(subCtx.getSubscriptionCardEstimateRows().filter(r => r.id === 'subscription:fx:2026-12').length, 0);
+
+  // Closing-day boundary: charge_day 9 on closing_day 10 card still matches a 690 invoice posted on Dec 11.
+  subCtx.state.subscriptions = [
+    { id: 'gpt', title: 'ChatGPT', amount: 700, charge_day: 9, payment_method: 'credit_card', credit_card_id: 'cathay', is_active: true }
+  ];
+  subCtx.state.cardCharges = [
+    { source_type: 'general', card_id: 'cathay', charge_date: '2026-12-11', title: '電子發票', amount: 690, status: 'pending' }
+  ];
+  assert.equal(subCtx.getSubscriptionCardEstimateRows().filter(r => r.id === 'subscription:gpt:2026-12').length, 0);
   console.log('credit-card subscription deduplication checks passed');
 }
 

@@ -308,14 +308,14 @@
     const usedChargeIndices = new Set();
     const matchedEstimateIndices = new Set();
 
-    // Pass 1: exact amount matches take priority.
+    // Pass 1: exact amount matches take priority (same statement month or within 5 days across closing_day).
     estimates.forEach((estimate, estIndex) => {
       const statementMonth = getCardClosingDate(estimate.card_id, estimate.charge_date).slice(0, 7);
       const matchIndex = realCardCharges.findIndex((charge, index) => (
         !usedChargeIndices.has(index)
         && charge.card_id === estimate.card_id
-        && charge.statement_month === statementMonth
         && charge.amount === estimate.amount
+        && (charge.statement_month === statementMonth || daysApart(charge.charge_date, estimate.charge_date) <= 5)
       ));
       if (matchIndex !== -1) {
         usedChargeIndices.add(matchIndex);
@@ -330,9 +330,11 @@
       const tolerance = Math.max(15, Math.round(estimate.amount * 0.03));
       const matchIndex = realCardCharges.findIndex((charge, index) => {
         if (usedChargeIndices.has(index)) return false;
-        if (charge.card_id !== estimate.card_id || charge.statement_month !== statementMonth) return false;
+        if (charge.card_id !== estimate.card_id) return false;
         if (Math.abs(charge.amount - estimate.amount) > tolerance) return false;
-        return daysApart(charge.charge_date, estimate.charge_date) <= 5 || titleMatches(charge.title, estimate.title);
+        const nearChargeDay = daysApart(charge.charge_date, estimate.charge_date) <= 5;
+        const sameStatementName = charge.statement_month === statementMonth && titleMatches(charge.title, estimate.title);
+        return nearChargeDay || sameStatementName;
       });
       if (matchIndex !== -1) {
         usedChargeIndices.add(matchIndex);
@@ -1609,6 +1611,12 @@
         .map((row) => row.id)
     );
     const activeCardEstimateIds = new Set(getSubscriptionCardEstimateRows().map((row) => row.id));
+    const actualStatementKeys = new Set(
+      state.cardCharges
+        .filter(isActualStatement)
+        .map(cardStatementKey)
+        .filter(Boolean)
+    );
     const rows = [...state.subscriptions]
       .sort((a, b) => Number(a.charge_month || 0) - Number(b.charge_month || 0)
         || Number(a.charge_day) - Number(b.charge_day)
@@ -1629,6 +1637,14 @@
           ? `每 3 個月 · ${Array.from({ length: 12 }, (_, i) => i + 1).filter(m => (m - Number(row.charge_month) + 12) % 3 === 0).join("、")} 月 ${row.charge_day} 日`
           : `每月 ${row.charge_day} 日`;
       const isDueThisMonth = isSubscriptionDueInMonth(row, month);
+      const cardSubKey = row.payment_method === "credit_card" && row.credit_card_id && isDueThisMonth
+        ? cardStatementKey({
+          card_id: row.credit_card_id,
+          source_type: "subscription",
+          charge_date: dateForMonthDay(month, row.charge_day)
+        })
+        : "";
+      const coveredByActual = Boolean(cardSubKey && actualStatementKeys.has(cardSubKey));
       const isMatchedThisMonth = isDueThisMonth && (
         row.payment_method === "credit_card"
           ? Boolean(row.credit_card_id) && !activeCardEstimateIds.has(`subscription:${row.id}:${month}`)
@@ -1638,7 +1654,9 @@
         ? "已停用"
         : isMatchedThisMonth
           ? "本月已入帳（不重複預估）"
-          : "自動納入預估";
+          : coveredByActual
+            ? "已納入實際帳單（不重複預估）"
+            : "自動納入預估";
 
       return `
         <article class="record-item">
