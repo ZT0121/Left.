@@ -45,7 +45,9 @@
       active: false,
       auto: false,
       selectedIds: new Set(),
-      editableRows: []
+      editableRows: [],
+      limit: 30,
+      monthInitialized: false
     }
   };
 
@@ -888,9 +890,34 @@
     const allRows = [...transactionRows, ...incomeRows, ...reimbursementRows, ...transferRows]
       .sort((a, b) => `${b.activityDate || ""}${b.created_at || ""}`.localeCompare(`${a.activityDate || ""}${a.created_at || ""}`));
     const fullList = $("allRecordList");
+    const monthSelect = $("recordMonthFilter");
+    const thisMonth = currentMonth();
+    const availableMonths = [...new Set(
+      allRows.map((row) => String(row.activityDate || "").slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m))
+    )].sort((a, b) => b.localeCompare(a));
+    if (!availableMonths.includes(thisMonth)) availableMonths.unshift(thisMonth);
+    if (monthSelect) {
+      const prevValue = monthSelect.value;
+      monthSelect.innerHTML = [
+        ...availableMonths.map((m) => `<option value="${m}">${m === thisMonth ? `${m}（本月）` : m}</option>`),
+        '<option value="all">全部月份</option>'
+      ].join("");
+      if (!state.recordBatch.monthInitialized) {
+        const defaultMonth = allRows.some((r) => String(r.activityDate || "").slice(0, 7) === thisMonth)
+          ? thisMonth
+          : (availableMonths[0] || "all");
+        monthSelect.value = defaultMonth;
+        state.recordBatch.monthInitialized = true;
+      } else if (prevValue === "all" || availableMonths.includes(prevValue)) {
+        monthSelect.value = prevValue;
+      } else {
+        monthSelect.value = thisMonth;
+      }
+    }
+    const monthFilter = monthSelect?.value || "all";
     const searchText = $("recordSearch")?.value.trim().toLocaleLowerCase("zh-Hant") || "";
     const typeFilter = $("recordTypeFilter")?.value || "all";
-    const filteredRows = allRows.filter((row) => {
+    const matchesTypeAndSearch = (row) => {
       const isUnknownPayment = row.activityKind === "transaction"
         && row.payment_method === "unknown"
         && !row.invoice_data?.voided;
@@ -898,8 +925,15 @@
         || (typeFilter === "unknown_payment" ? isUnknownPayment : row.activityKind === typeFilter);
       const searchable = `${row.activityTitle || ""} ${row.activityType || ""} ${row.paymentLabel || ""} ${row.activityMeta || ""}`.toLocaleLowerCase("zh-Hant");
       return matchesType && (!searchText || searchable.includes(searchText));
-    });
-    const editableRows = filteredRows.filter((row) => row.activityKind === "transaction" && row.batchEditable);
+    };
+    const allMonthMatched = allRows.filter(matchesTypeAndSearch);
+    const filteredRows = monthFilter === "all"
+      ? allMonthMatched
+      : allMonthMatched.filter((row) => String(row.activityDate || "").slice(0, 7) === monthFilter);
+    const limit = Math.max(30, Number(state.recordBatch.limit || 30));
+    const visibleRows = filteredRows.slice(0, limit);
+    const remainingCount = Math.max(0, filteredRows.length - visibleRows.length);
+    const editableRows = visibleRows.filter((row) => row.activityKind === "transaction" && row.batchEditable);
     state.recordBatch.editableRows = editableRows;
     if (!editableRows.length && state.recordBatch.active) {
       state.recordBatch.active = false;
@@ -1018,20 +1052,29 @@
     list.innerHTML = allRows.slice(0, 3).map((row) => renderRow(row, false, true)).join("");
     if (fullList) {
       if (!filteredRows.length) {
-        fullList.innerHTML = '<p class="empty-state">找不到符合條件的紀錄。</p>';
+        const otherMonthsCount = monthFilter !== "all" ? allMonthMatched.length : 0;
+        fullList.innerHTML = otherMonthsCount
+          ? `<div class="empty-state"><p>${escapeHtml(monthFilter)} 找不到符合條件的紀錄（其他月份還有 ${otherMonthsCount} 筆）。</p><button class="secondary-button records-load-more" type="button" data-show-all-months>切換全部月份</button></div>`
+          : '<p class="empty-state">找不到符合條件的紀錄。</p>';
       } else {
         const grouped = new Map();
-        filteredRows.forEach((row) => {
+        visibleRows.forEach((row) => {
           const key = row.activityDate || "";
           if (!grouped.has(key)) grouped.set(key, []);
           grouped.get(key).push(row);
         });
+        const otherMonthsHint = monthFilter !== "all" && typeFilter === "unknown_payment" && allMonthMatched.length > filteredRows.length
+          ? `<button class="secondary-button full-width records-load-more" type="button" data-show-all-months>其他月份還有 ${allMonthMatched.length - filteredRows.length} 筆付款方式未知 · 切換全部月份</button>`
+          : "";
+        const loadMoreButton = remainingCount > 0
+          ? `<button class="secondary-button full-width records-load-more" type="button" data-load-more-records>顯示更多（還有 ${remainingCount} 筆）</button>`
+          : "";
         fullList.innerHTML = [...grouped.entries()].map(([dateStr, items]) => `
           <div class="record-date-group">
             <p class="record-date-heading">${escapeHtml(formatGroupHeading(dateStr))}</p>
             ${items.map((row) => renderRow(row, true, false)).join("")}
           </div>
-        `).join("");
+        `).join("") + loadMoreButton + otherMonthsHint;
       }
     }
   }
@@ -4568,6 +4611,18 @@
 
     $("allRecordList").addEventListener("click", wrap(async (event) => {
       if (event.target.closest("[data-record-batch]")) return;
+      if (event.target.closest("[data-load-more-records]")) {
+        state.recordBatch.limit = Math.max(30, Number(state.recordBatch.limit || 30)) + 30;
+        renderTransactions();
+        return;
+      }
+      if (event.target.closest("[data-show-all-months]")) {
+        const monthSelect = $("recordMonthFilter");
+        if (monthSelect) monthSelect.value = "all";
+        state.recordBatch.limit = 30;
+        renderTransactions();
+        return;
+      }
       const editId = event.target.closest("[data-edit]")?.dataset.edit;
       const deleteId = event.target.closest("[data-delete]")?.dataset.delete;
       const deleteIncomeId = event.target.closest("[data-delete-income]")?.dataset.deleteIncome;
@@ -4602,8 +4657,23 @@
       box.closest("[data-record-batch-item]")?.classList.toggle("is-batch-selected", box.checked);
       updateRecordBatchUI();
     });
-    $("recordSearch").addEventListener("input", renderTransactions);
+    $("recordSearch").addEventListener("input", () => {
+      state.recordBatch.limit = 30;
+      renderTransactions();
+    });
+    $("recordMonthFilter")?.addEventListener("change", () => {
+      state.recordBatch.limit = 30;
+      state.recordBatch.selectedIds.clear();
+      renderTransactions();
+      if ($("recordTypeFilter")?.value === "unknown_payment" && state.recordBatch.editableRows.length) {
+        state.recordBatch.active = true;
+        state.recordBatch.auto = true;
+        state.recordBatch.editableRows.forEach((row) => state.recordBatch.selectedIds.add(row.id));
+        renderTransactions();
+      }
+    });
     $("recordTypeFilter").addEventListener("change", () => {
+      state.recordBatch.limit = 30;
       const value = $("recordTypeFilter").value;
       if (value === "unknown_payment") {
         state.recordBatch.active = true;

@@ -377,7 +377,7 @@ body.detail-view-active .topbar {
 
 .records-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px;
+  grid-template-columns: minmax(0, 1fr) 136px 144px;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -1457,7 +1457,11 @@ dialog::backdrop {
   }
 
   .records-toolbar {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .records-toolbar input {
+    grid-column: 1 / -1;
   }
 
   .hero-status-row {
@@ -1731,4 +1735,7 @@ dialog::backdrop {
   padding: 4px 10px;
   font-size: 0.78rem;
   white-space: nowrap;
+}
+.records-load-more {
+  margin-top: 12px;
 }
