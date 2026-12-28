@@ -653,7 +653,7 @@
       const breakdownParts = [
         `帳戶 ${money(summary.accountBalance)}`,
         `未繳卡費 ${money(summary.cardDueActual)}`,
-        summary.cardDueEstimate > 0 ? `下期預估 ${money(summary.cardDueEstimate)}` : "",
+        summary.cardDueEstimate > 0 ? `未出帳預估 ${money(summary.cardDueEstimate)}` : "",
         `固定扣款 ${money(summary.subscriptionEstimate)}`,
         `未繳分期 ${money(summary.futureInstallmentBalance)}`,
         `最低保留 ${money(state.cycle.minimum_savings)}`
@@ -673,10 +673,14 @@
       const paidActual = state.cardCharges
         .filter((row) => isActualStatement(row) && row.status === "paid" && String(row.paid_at || "").startsWith(month))
         .reduce((sum, row) => sum + toNumber(row.amount), 0);
-      cardDueDetail.textContent = `本月已繳 ${money(paidActual)} · 下期預估 ${money(summary.cardDueEstimate)}`;
+      cardDueDetail.textContent = `本月已繳 ${money(paidActual)} · 未出帳預估 ${money(summary.cardDueEstimate)}`;
     }
     $("futureInstallmentAmount").textContent = money(summary.futureInstallmentBalance);
-    $("cycleRange").textContent = `${state.cycle.start_date} 以來`;
+    const cycleRange = $("cycleRange");
+    if (cycleRange) {
+      cycleRange.textContent = "";
+      cycleRange.hidden = true;
+    }
     $("safetyText").textContent = summary.safeToSpend >= 0
       ? `卡費、固定扣款和分期都算進去後，還比你設定的底線多 ${money(summary.safeToSpend)}。`
       : `卡費、固定扣款和分期都算進去後，還差 ${money(Math.abs(summary.safeToSpend))} 才能留到你設定的金額。`;
