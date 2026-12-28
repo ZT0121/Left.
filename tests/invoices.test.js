@@ -20,7 +20,6 @@ test("BOM, multiline quotes, duplicated goods, discount and footer", () => {
   assert.equal(e.inv.items.length,4);
   assert.equal(e.amount,263);
   assert.equal(e.inv.items[0].name,'便當, "大"\n份');
-  assert.deepEqual(I.split(e.inv.items,263),{餐飲:191,日用品:72});
   assert.equal(e.type,"new");
   assert.throws(()=>parse(',"broken'));
   assert.throws(()=>I.parse("abc,def"));
@@ -45,18 +44,16 @@ test("identity normalization, missing components, invalid dates, conflicting row
   assert.equal(plan(line(10,"便當",{12:"",3:""}))[0].type,"pending");
   assert.equal(plan(line(10,"便當",{3:60}),line(50,"牙膏",{3:60}))[0].amount,60);
 });
-test("allowances and suspicious status require review, unknown categories do not", () => {
+test("allowances and suspicious status require review", () => {
   const [flag] = plan(line(100,"餐費",{5:"是"}));
   assert.equal(I.operation(flag),null);
   const [allowance] = plan(line(100,"餐費",{5:15}),line(50,"牙膏",{5:15}));
   assert.equal(allowance.amount,135);
-  assert.deepEqual(I.split(allowance.inv.items,135),{餐飲:90,日用品:45});
   assert.equal(plan(line(100,"餐費",{4:"待作廢"}))[0].type,"pending");
   assert.equal(plan(line(100,"餐費",{4:"作廢已確認"}))[0].amount,0);
-  const [unclassified] = plan(line(55,"Z0"));
-  assert.equal(unclassified.type,"new");
-  assert.equal(I.operation(unclassified).action,"insert");
-  assert.deepEqual(I.split(unclassified.inv.items,55),{未分類:55});
+  const [normal] = plan(line(55,"Z0"));
+  assert.equal(normal.type,"new");
+  assert.equal(I.operation(normal).action,"insert");
 });
 test("manual match is opt-in, including gross advance and nearby merchant, excluding bills", () => {
   const rows = ["advance","opening_card_bill","expense"].map((kind,i)=>({
@@ -76,12 +73,10 @@ test("manual match is opt-in, including gross advance and nearby merchant, exclu
   const tx = { ...rows[0], invoice_data:link.invoice };
   const monthly = I.monthly([tx,rows[1]],"2026-04");
   assert.equal(monthly.total,40);
-  assert.deepEqual(monthly.totals,{餐飲:40});
 });
-test("preserve classifications across reordered, updated or older snapshots and retries", () => {
+test("handle reordered, updated or older snapshots and retries", () => {
   const a = line(), b = line(50,"牙膏");
   const [e] = plan(a,b);
-  e.inv.items[0].category = "其他";
   const saved = [{id:"one",updated_at:"v1",invoice_data:I.operation(e).invoice}];
   const [same] = I.preview(parse(b,a),saved,stamp);
   assert.equal(same.type,"existing");
@@ -92,7 +87,7 @@ test("preserve classifications across reordered, updated or older snapshots and 
   const [update] = I.preview(changed,saved,newer);
   assert.equal(I.operation(update),null);
   update.confirmed = true;
-  assert.equal(I.operation(update).invoice.items[1].category,"其他");
+  assert.equal(I.operation(update).invoice.amount,160);
   for(const s of ["",stamp,"2026-05-01T12:00:00"]) assert.equal(I.operation(I.preview(changed,saved,s)[0]),null);
 });
 test("month and budget use actual purchases once, unknown payment leaves cash and card alone", () => {
@@ -136,16 +131,20 @@ test("one note and one net expense per invoice, even without any category", () =
   assert.equal(plan(line(35,""))[0].title,"測試商行");
   assert.equal(I.operation(plan(line(-30,"退費"))[0]),null);
 });
-test("only unambiguous user choices are proposed for the same seller and product", () => {
-  const [first] = plan(line(80,"商品甲"));
-  Object.assign(first.inv.items[0],{category:"交通",manual:true});
-  const later = parse(line(80,"商品甲",{2:"AB00000002"}));
-  const history = [{invoice_data:first.inv}];
-  assert.equal(I.preview(later,history,stamp)[0].inv.items[0].category,"交通");
-  const [second] = plan(line(80,"商品甲",{2:"AB00000003"}));
-  Object.assign(second.inv.items[0],{category:"日用品",manual:true});
-  history.push({invoice_data:second.inv});
-  assert.equal(I.preview(later,history,stamp)[0].inv.items[0].category,"");
-  assert.equal(I.preview(parse(line(80,"商品甲",{6:"11111111"})),history,stamp)[0].type,"pending");
-  assert.equal(I.preview(parse(line(80,"商品甲",{2:"AB00000004",6:"11111111"})),history,stamp)[0].inv.items[0].category,"");
+test("decimal line items round to integer TWD totals", () => {
+  const [ktv] = plan(
+    line(1208.23, "包廂收入", { 2: "HL85318302", 6: "16441968", 7: "好樂迪" }),
+    line(832.87, "餐飲收入", { 2: "HL85318302", 6: "16441968", 7: "好樂迪" }),
+    line(1300, "公賣收入", { 2: "HL85318302", 6: "16441968", 7: "好樂迪" }),
+    line(29, "代徵娛樂稅", { 2: "HL85318302", 6: "16441968", 7: "好樂迪" })
+  );
+  assert.equal(ktv.type, "new");
+  assert.equal(ktv.amount, 3370);
+  assert.equal(I.operation(ktv).action, "insert");
+  const [roundedHeader] = plan(
+    line(100.4, "商品甲", { 3: 201 }),
+    line(100.5, "商品乙", { 3: 201 })
+  );
+  assert.equal(roundedHeader.type, "new");
+  assert.equal(roundedHeader.amount, 201);
 });

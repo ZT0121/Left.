@@ -1,5 +1,5 @@
-const CACHE_VERSION = "left-20261228-03";
-const APP_VERSION = "20261228-03";
+const CACHE_VERSION = "left-20261228-04";
+const APP_VERSION = "20261228-04";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

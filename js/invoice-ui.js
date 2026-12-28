@@ -7,39 +7,32 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
   const confirm = $("invoiceConfirm"), month = $("invoiceMonth"), stats = $("invoiceStats");
   const message = $("invoiceMessage");
   let entries = [], parsed, ledger, owner, busy = false;
-  const price = n => n == null ? "金額未明" : money(n);
+  const price = n => n == null ? "金額未明" : Number.isInteger(n) ? money(n) : "$" + n;
   const line = (name, value) => `<div class="invoice-line"><span>${esc(name)}</span><strong>${esc(value)}</strong></div>`;
   const range = r => r.from ? r.from + " ～ " + r.to : "無有效日期";
   const outcome = r => `新增 ${r.added}、連結 ${r.linked}、更新 ${r.changed}、已存在 ${r.existing}、略過 ${r.skipped}`;
-  const options = selected => ["", ...I.categories].map(c =>
-    `<option value="${c}" ${c === selected ? "selected" : ""}>${c || "未分類"}</option>`).join("");
 
-  function detail(inv, editable) {
-    return inv.items.map((i, n) => `
+  function detail(inv) {
+    return inv.items.map(i => `
       <div class="invoice-line">
         <span>${esc(i.name || "品名未提供")}${i.quantity != null ? " × " + esc(String(i.quantity)) : ""}
           ${i.price != null ? " · 單價 " + esc(String(i.price)) : ""} · ${esc(String(i.amount ?? "—"))} 元</span>
-        ${editable && i.amount > 0 && inv.amount !== 0
-          ? `<select aria-label="第 ${n + 1} 項分類" data-category="${n}">${options(i.category)}</select>`
-          : esc(i.category || (i.amount < 0 ? "折抵" : ""))}
+        ${i.amount < 0 ? "折抵" : ""}
       </div>`).join("") +
       (inv.amount !== null && inv.total > inv.amount && !inv.voided ? line("折讓", money(inv.total - inv.amount)) : "");
   }
 
   function renderStats() {
-    const { invoices, totals, total, unknown } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
+    const { invoices, total, unknown } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
     stats.innerHTML = line("當月總支出", money(total)) +
-      Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([k, v]) => line(k, money(v))).join("") +
-      `<p class="record-meta">按記帳日統計，代墊只計自己負擔的部分。折扣與折讓按品項金額比例分攤。</p>
+      `<p class="record-meta">按記帳日統計，代墊只計自己負擔的部分。</p>
       ${unknown ? `<p class="record-meta">含付款方式未知 ${money(unknown)}，已計入支出，尚未扣帳戶或增加卡費。可到「所有紀錄」編輯付款方式。</p>` : ""}
       <h3>本月發票 · ${invoices.length} 張</h3>` +
       invoices.map(t => {
         const inv = t.invoice_data;
-        return `<details data-saved="${esc(t.id)}"><summary>${esc(t.title)} · ${price(inv.amount)}
-          ${inv.voided ? "已作廢" : I.needsCategory(inv) ? "待分類" : ""}</summary>
+        return `<details data-saved="${esc(t.id)}"><summary>${esc(t.title)} · ${price(inv.amount)}${inv.voided ? " 已作廢" : ""}</summary>
           <p class="record-meta">${esc(inv.date)} · ${esc(inv.seller)} · ${esc(inv.number)} · ${esc(inv.status)} · 入帳 ${money(t.amount)}</p>
-          ${detail(inv, true)}
-          ${inv.amount ? '<button type="button" class="secondary-button" data-save>儲存分類</button>' : ""}
+          ${detail(inv)}
         </details>`;
       }).join("");
   }
@@ -84,7 +77,7 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
       </select></label>` : ""}
       ${e.type === "changed" ? `<label class="invoice-check"><input type="checkbox" data-change>
         確認異動（原為 ${esc(old.status)} ${money(old.amount)}）${preserve ? "，只更新發票，保留原分攤或手動金額" : "，同步更新消費金額"}</label>` : ""}
-      ${detail(inv, e.type !== "existing")}
+      ${detail(inv)}
     </details>`;
   }
 
@@ -174,9 +167,6 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
       el.querySelector("[data-note]").textContent = e.matches.find(t => t.id === e.choice)?.title || e.title;
     }
     if (target.hasAttribute("data-change")) e.confirmed = target.checked;
-    if (target.hasAttribute("data-category")) {
-      Object.assign(e.inv.items[target.dataset.category], { category: target.value, manual: true });
-    }
     if (target.hasAttribute("data-net")) {
       e.amount = e.inv.amount = target.value && target.validity.valid ? Number(target.value) : null;
       e.choice = "";
@@ -212,27 +202,6 @@ window.LeftInvoiceUI = function ({ state, client, $, money, escapeHtml: esc, cur
     }
   }));
 
-  stats.addEventListener("click", ({target}) => {
-    if (!target.hasAttribute("data-save")) return;
-    run(async user => {
-      const panel = target.closest("[data-saved]");
-      const t = state.accountBalanceTransactions.find(r => r.id === panel.dataset.saved);
-      const invoice_data = structuredClone(t.invoice_data);
-      panel.querySelectorAll("[data-category]").forEach(input => {
-        const item = invoice_data.items[input.dataset.category];
-        if (item.category !== input.value) Object.assign(item, { category: input.value, manual: true });
-      });
-      const result = await client.from("transactions").update({ invoice_data })
-        .eq("user_id", user).eq("id", t.id).eq("updated_at", t.updated_at).select("id").single();
-      if (result.error || !result.data) {
-        target.textContent = "儲存失敗，請重新整理";
-        return;
-      }
-      reset();
-      await refresh();
-      message.textContent = "分類已更新。";
-    });
-  });
   function showMonth() {
     month.value = currentMonth();
     renderStats();

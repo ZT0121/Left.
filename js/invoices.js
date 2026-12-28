@@ -1,7 +1,6 @@
 (function (root) {
   "use strict";
   const fields = "載具自訂名稱 發票日期 發票號碼 發票金額 發票狀態 折讓 賣方統一編號 賣方名稱 賣方地址 買方統編 消費明細_數量 消費明細_單價 消費明細_金額 消費明細_品名".split(" ");
-  const categories = ["餐飲", "交通", "日用品", "醫療", "通訊", "娛樂", "服飾", "教育", "居家", "其他"];
   const clean = s => String(s ?? "").normalize("NFKC").trim();
   const id = s => clean(s).replace(/[\s-]/g, "").toUpperCase();
   const sum = items => items.reduce((n, i) => n + i.amount, 0);
@@ -56,23 +55,6 @@
     return rows;
   }
 
-  function suggest(name, seller) {
-    const rules = [
-      [/便當|飯糰|咖啡|鮮奶|奶茶|紅茶|麵包|蛋糕|三明治|漢堡|拉麵|礦泉水|豆漿|雞排|餅乾|午餐|晚餐|早餐|炒飯|水餃|牛肉麵|果汁|餐費/, "餐飲"],
-      [/停車費|汽油|柴油|車票|車資|通行費|計程車/, "交通"],
-      [/衛生紙|牙膏|洗衣精|洗髮|沐浴|垃圾袋|洗碗精|牙刷/, "日用品"],
-      [/診療費|掛號費|藥品|藥費/, "醫療"],
-      [/電信費|通話費|網路費|行動月租/, "通訊"],
-      [/電影票|遊戲點數/, "娛樂"],
-      [/教科書|學費/, "教育"]
-    ];
-    const hits = rules.filter(([re]) => re.test(name));
-    if (hits.length) return hits.length === 1 ? hits[0][1] : "";
-    if (/餐廳|餐飲|早餐店|小吃店|麥當勞|便當店|飲料店/.test(seller)) return "餐飲";
-    if (/停車場|台灣高速鐵路|計程車/.test(seller)) return "交通";
-    return "";
-  }
-
   function parse(text) {
     const rows = records(text.replace(/^\uFEFF/, ""));
     const start = rows.findIndex(row => fields.every(k => row.includes(k)));
@@ -124,22 +106,28 @@
       const reduction = numeric(allowance);
       const discount = flag ? null : /^(否|N|無)$/i.test(allowance) ? 0 : reduction === null ? undefined : Math.abs(reduction);
       // The official export repeats LINE values in both money columns.
-      // Also accept an unambiguous whole-invoice amount with matching detail.
+      // Also accept an unambiguous whole-invoice amount with matching detail,
+      // rounding fractional line-item sums to integer TWD.
       if (items.length === 1 && items[0].amount === null) items[0].amount = billed[0];
-      const total = items.some(i => i.amount === null) ? null : sum(items);
+      const rawTotal = items.some(i => i.amount === null) ? null : Math.round(sum(items) * 1e6) / 1e6;
+      const total = rawTotal === null ? null : Math.round(rawTotal);
       const lineValues = billed.every((n, i) => n === null || n === items[i].amount);
-      const headerValues = billed.every(n => n === null || n === total);
-      const amount = voided ? 0 : total === null || discount == null ? null : total - discount;
+      const headerValues = billed.every(n => n === null || n === total || n === rawTotal);
+      const amount = voided ? 0 : rawTotal === null || discount == null ? null : Math.round(rawTotal - discount);
       let reason = "";
       if (conflicts.has(number)) reason = "同號發票的識別資料或狀態有衝突";
       else if (incomplete.some(i => (!i.date || i.date === g.date) && (!i.sellerId || i.sellerId === g.sellerId)
         && (!i.number || number.startsWith(i.number.replace(/[*＊X]+$/, ""))))) reason = "可能另有缺漏識別資料的明細";
       else if (!voided && !issued) reason = "發票狀態不明";
       else if (!voided && discount === undefined) reason = "折讓欄位不明";
-      else if (!voided && (total === null || !Number.isSafeInteger(total) || total < 0 || total >= 1e12 ||
-        !lineValues && !headerValues || amount !== null && (!Number.isInteger(amount) || amount < 0))) reason = "明細與發票金額無法核對";
+      else if (!voided && (rawTotal === null || !Number.isFinite(rawTotal) || !Number.isSafeInteger(total) || total < 0 || total >= 1e12 ||
+        !lineValues && !headerValues || amount !== null && (!Number.isSafeInteger(amount) || amount < 0))) reason = "明細與發票金額無法核對";
       if (invalid || reason) {
-        issues.push({ type: invalid ? "invalid" : "pending", reason: number + " · " + (reason || "數字格式錯誤"), amount: invalid ? null : amount });
+        issues.push({
+          type: invalid ? "invalid" : "pending",
+          reason: [number, g.seller, reason || "數字格式錯誤"].filter(Boolean).join(" · "),
+          amount: invalid ? null : amount
+        });
         continue;
       }
       invoices.push({ ...doc, voided, total, amount });
@@ -148,37 +136,15 @@
     return { invoices, issues, from: dates[0], to: dates.at(-1) };
   }
 
-  // Allocate discounts and allowances proportionally using largest remainders.
-  // The same calculation can apportion only the user's share of an advance.
-  function split(items, amount) {
-    const positive = items.filter(i => i.amount > 0);
-    const base = sum(positive);
-    if (!base || !amount) return {};
-    const parts = positive.map(i => {
-      const exact = amount * i.amount / base;
-      return { category: i.category || "未分類", value: Math.floor(exact), fraction: exact % 1 };
-    }).sort((a, b) => b.fraction - a.fraction);
-    const left = amount - parts.reduce((s, p) => s + p.value, 0);
-    const totals = {};
-    parts.forEach((p, i) => {
-      totals[p.category] = (totals[p.category] || 0) + p.value + Number(i < left);
-    });
-    return totals;
-  }
-
   function monthly(rows, month) {
     const purchases = rows.filter(t => t.date?.startsWith(month) && t.kind !== "opening_card_bill");
     const invoices = purchases.filter(t => t.invoice_data);
-    const totals = {};
     let total = 0, unknown = 0;
     for (const t of purchases) {
       total += Number(t.amount);
       if (t.payment_method === "unknown") unknown += Number(t.amount);
-      const parts = t.invoice_data ? split(t.invoice_data.items, Number(t.amount)) : {};
-      if (!Object.keys(parts).length && Number(t.amount)) parts[t.invoice_data ? "未分類" : "其他記帳"] = Number(t.amount);
-      for (const [category, amount] of Object.entries(parts)) totals[category] = (totals[category] || 0) + amount;
     }
-    return { invoices, totals, total, unknown };
+    return { invoices, total, unknown };
   }
 
   // Keep the original signed lines in items. Only product names go into the
@@ -207,20 +173,12 @@
   }
 
   function preview(parsed, rows, stamp, plans = []) {
-    const known = new Map(), numbers = new Set(), learned = new Map();
-    const productKey = (doc, item) => JSON.stringify([doc.sellerId, clean(item.name)]);
+    const known = new Map(), numbers = new Set();
     for (const r of rows) {
       const doc = r.invoice_data;
       if (!doc) continue;
       known.set(doc.key, r);
       numbers.add(doc.number);
-      if (doc.voided) continue;
-      for (const item of doc.items) {
-        if (!item.name || !item.manual || !item.category) continue;
-        const key = productKey(doc, item);
-        if (!learned.has(key)) learned.set(key, new Set());
-        learned.get(key).add(item.category);
-      }
     }
     const result = parsed.issues.slice();
     for (const doc of parsed.invoices) {
@@ -244,20 +202,7 @@
         Object.assign(entry, { type: "pending", reason: "時間較舊、無法確認先後，或原發票已作廢，保留原紀錄" });
         continue;
       }
-      // Match repeated lines by occurrence, preferring exact matches.
-      const prior = old?.items.slice() || [];
-      const previous = doc.items.map(i => {
-        const n = prior.findIndex(j => i.name === j.name && i.amount === j.amount && i.quantity === j.quantity && i.price === j.price);
-        return n < 0 ? null : prior.splice(n, 1)[0];
-      });
-      inv.items = doc.items.map((i, index) => {
-        const n = prior.findIndex(j => j.name === i.name);
-        const saved = previous[index] || (n >= 0 && prior.splice(n, 1)[0]);
-        const past = learned.get(productKey(doc, i));
-        const suggestion = past?.size === 1 ? [...past][0] : past ? "" : suggest(i.name, doc.seller);
-        const category = saved ? saved.category : i.amount > 0 ? suggestion : "";
-        return { ...i, category, manual: !!saved?.manual };
-      });
+      inv.items = doc.items.map(i => ({ ...i }));
       if (old) entry.type = "changed";
       else {
         entry.matches = candidates(inv, rows);
@@ -267,10 +212,6 @@
       if (!old && (entry.needsNet || !stamp || entry.matches.length || entry.plan)) entry.type = "pending";
     }
     return result;
-  }
-
-  function needsCategory(inv) {
-    return inv.amount !== 0 && inv.items.some(i => i.amount > 0 && !i.category);
   }
 
   function operation(entry) {
@@ -291,7 +232,7 @@
     } };
   }
 
-  const api = { fields, categories, parse, preview, operation, split, monthly, candidates, needsCategory, fileStamp };
+  const api = { fields, parse, preview, operation, monthly, candidates, fileStamp };
   if (typeof module !== "undefined") module.exports = api;
   else root.LeftInvoices = api;
 })(globalThis);

@@ -397,7 +397,7 @@
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js?v=20261228-03")
+      navigator.serviceWorker.register("./sw.js?v=20261228-04")
         .then((registration) => {
           registration.update()
             .catch((error) => console.warn("Service worker update check failed", error));
@@ -651,7 +651,7 @@
     const monthly = window.LeftInvoices.monthly(state.accountBalanceTransactions, currentMonth());
     $("spentAmount").textContent = money(monthly.total);
     $("unknownPaymentAmount").textContent = monthly.unknown
-      ? `含付款方式未知 ${money(monthly.unknown)}，尚未扣帳` : "查看消費分類";
+      ? `含付款方式未知 ${money(monthly.unknown)}，尚未扣帳` : "查看本月明細";
     $("pendingAmount").textContent = money(summary.pending);
     $("dailyAllowance").textContent = money(summary.accountBalance);
     $("cardDueAmount").textContent = money(summary.cardDue);
@@ -4622,7 +4622,7 @@
     $("subscriptionBillingCycle").addEventListener("change", toggleCardFields);
     $("openingBillCardSelect").addEventListener("change", fillOpeningBillDatesFromCard);
     makeMetricClickable("pendingAmount", "查看待收款明細", showReimbursementDetails);
-    makeMetricClickable("spentAmount", "查看本月支出與發票分類", () => {
+    makeMetricClickable("spentAmount", "查看本月支出與發票明細", () => {
       invoiceView.showMonth();
       openDetailView("invoicePanel", "匯入電子發票");
     });

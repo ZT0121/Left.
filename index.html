@@ -7,10 +7,10 @@
   <link rel="icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png" sizes="64x64">
   <link rel="shortcut icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/branding/left-icon-v2-192.png">
-  <link rel="manifest" href="./manifest.json?v=20261228-03">
+  <link rel="manifest" href="./manifest.json?v=20261228-04">
   <meta name="theme-color" content="#f3f1ee">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="./css/style.css?v=20261228-03">
+  <link rel="stylesheet" href="./css/style.css?v=20261228-04">
 </head>
 <body>
   <main class="app-shell">
@@ -55,7 +55,7 @@
             const keys = await caches.keys();
             await Promise.all(keys.map((key) => caches.delete(key)));
           }
-          window.location.replace(`${window.location.pathname}?refresh=20261228-03`);
+          window.location.replace(`${window.location.pathname}?refresh=20261228-04`);
         });
       })();
     </script>
@@ -206,7 +206,7 @@
               <strong>帳戶</strong><span>管理餘額和轉帳</span>
             </button>
             <button class="tab-button" type="button" data-panel="invoicePanel">
-              <strong>匯入電子發票</strong><span>批次補記消費，查看每月分類</span>
+              <strong>匯入電子發票</strong><span>批次補記消費，查看每月明細</span>
             </button>
             <button class="tab-button" type="button" data-panel="recordsPanel">
               <strong>所有紀錄</strong><span>查看完整的收支與資金移動</span>
@@ -626,13 +626,13 @@
             <input id="invoiceStamp" type="datetime-local" step="1">
           </label>
           <div id="invoiceSummary"></div>
-          <p class="record-meta">每張發票記一筆，金額已扣除負數明細，備註帶入商品品名。未分類也能直接匯入。</p>
+          <p class="record-meta">每張發票記一筆，金額已扣除負數明細，備註帶入商品品名。</p>
           <p class="record-meta">尚未確認的配對、異動或金額會略過。之後可重新選檔補入。</p>
           <button id="invoiceConfirm" class="primary-button" type="button">確認匯入</button>
           <div id="invoiceRows"></div>
         </div>
         <section class="invoice-month">
-          <label>每月消費與發票分類<input id="invoiceMonth" type="month"></label>
+          <label>每月消費與發票明細<input id="invoiceMonth" type="month"></label>
           <div id="invoiceStats"></div>
         </section>
       </section>
@@ -729,7 +729,7 @@
         <button class="primary-button full-width" id="closeSyncResultButton" type="button">好</button>
       </div>
     </dialog>
-    <p class="app-version">v20261228-03</p>
+    <p class="app-version">v20261228-04</p>
   </main>
 
   <dialog id="autopayDialog" aria-labelledby="autopayDialogTitle">
@@ -772,16 +772,16 @@
     </form>
   </dialog>
 
-  <script src="./js/config.js?v=20261228-03"></script>
+  <script src="./js/config.js?v=20261228-04"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"></script>
   <script>
     if (!window.supabase) {
       document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"><\/script>');
     }
   </script>
-  <script src="./js/budget.js?v=20261228-03"></script>
-  <script src="./js/invoices.js?v=20261228-03"></script>
-  <script src="./js/invoice-ui.js?v=20261228-03"></script>
-  <script src="./js/app.js?v=20261228-03"></script>
+  <script src="./js/budget.js?v=20261228-04"></script>
+  <script src="./js/invoices.js?v=20261228-04"></script>
+  <script src="./js/invoice-ui.js?v=20261228-04"></script>
+  <script src="./js/app.js?v=20261228-04"></script>
 </body>
 </html>
