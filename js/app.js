@@ -669,10 +669,11 @@
     $("cardDueAmount").textContent = money(summary.cardDueActual);
     const cardDueDetail = $("cardDueDetail");
     if (cardDueDetail) {
+      const month = currentMonth();
       const paidActual = state.cardCharges
-        .filter((row) => isActualStatement(row) && row.status === "paid" && row.paid_at >= state.cycle.start_date && row.paid_at <= today())
+        .filter((row) => isActualStatement(row) && row.status === "paid" && String(row.paid_at || "").startsWith(month))
         .reduce((sum, row) => sum + toNumber(row.amount), 0);
-      cardDueDetail.textContent = `本期已繳 ${money(paidActual)} · 下期預估 ${money(summary.cardDueEstimate)}`;
+      cardDueDetail.textContent = `本月已繳 ${money(paidActual)} · 下期預估 ${money(summary.cardDueEstimate)}`;
     }
     $("futureInstallmentAmount").textContent = money(summary.futureInstallmentBalance);
     $("cycleRange").textContent = `${state.cycle.start_date} 以來`;
