@@ -170,7 +170,7 @@
         if (used.has(index) || !accountMatches(sub, tx)) return false;
         const txAmount = toNumber(tx.gross_amount || tx.amount);
         if (Math.abs(txAmount - subAmount) > tolerance) return false;
-        return daysApart(tx.date, expectedDate) <= 3 || titleMatches(tx.title, sub.title);
+        return daysApart(tx.date, expectedDate) <= 5 || titleMatches(tx.title, sub.title);
       });
       if (matchIndex !== -1) {
         used.add(matchIndex);
@@ -179,6 +179,142 @@
     });
 
     return dueSubs.filter((_, index) => !matched.has(index));
+  }
+
+  function matchSubscriptionsToUnknownTransactions(subscriptions, unknownTransactions, existingTransactions = []) {
+    const normalizeLabel = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+    const titleMatches = (a, b) => {
+      const left = normalizeLabel(a);
+      const right = normalizeLabel(b);
+      if (left.length < 2 || right.length < 2) return false;
+      return left.includes(right) || right.includes(left);
+    };
+    const expectedDateFor = (sub, month) => {
+      const day = Number(sub.charge_day);
+      if (!day || !month) return "";
+      const [year, monthNum] = String(month).split("-").map(Number);
+      if (!year || !monthNum) return "";
+      const lastDay = new Date(year, monthNum, 0).getDate();
+      return `${month}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+    };
+    const daysApart = (leftDate, rightDate) => {
+      if (!leftDate || !rightDate) return Infinity;
+      return Math.abs(Math.round((parseDate(leftDate) - parseDate(rightDate)) / DAY_MS));
+    };
+    const paymentForSub = (sub) => {
+      if (sub.payment_method === "credit_card") {
+        if (!sub.credit_card_id) return null;
+        return { method: "credit_card", cardId: sub.credit_card_id, accountId: null };
+      }
+      if (sub.account_id) {
+        return { method: "account", cardId: null, accountId: sub.account_id };
+      }
+      return { method: "cash", cardId: null, accountId: null };
+    };
+    const samePayment = (sub, tx) => {
+      if (sub.payment_method === "credit_card") {
+        return tx.payment_method === "credit_card" && tx.credit_card_id === sub.credit_card_id;
+      }
+      if (tx.payment_method !== "cash") return false;
+      return sub.account_id ? tx.account_id === sub.account_id : !tx.account_id;
+    };
+    const candidateBillingMonths = (sub, txDate) => {
+      if (!txDate || String(txDate).length < 7) return [];
+      const baseMonth = String(txDate).slice(0, 7);
+      const months = [
+        baseMonth,
+        addMonths(`${baseMonth}-01`, -1).slice(0, 7),
+        addMonths(`${baseMonth}-01`, 1).slice(0, 7)
+      ];
+      return months.filter((m) => isSubscriptionDueInMonth(sub, m));
+    };
+    const activeSubs = (subscriptions || [])
+      .filter((sub) => sub.is_active !== false && toNumber(sub.amount) > 0 && paymentForSub(sub));
+    const existingRecorded = (existingTransactions || []).filter((tx) =>
+      (tx.kind === "expense" || tx.kind === "advance")
+      && !tx.invoice_data?.voided
+      && tx.payment_method !== "unknown"
+      && toNumber(tx.gross_amount || tx.amount) > 0
+      && tx.date
+    );
+    const unknowns = (unknownTransactions || []).filter((tx) =>
+      (tx.kind === "expense" || tx.kind === "advance")
+      && !tx.invoice_data?.voided
+      && tx.payment_method === "unknown"
+      && toNumber(tx.gross_amount || tx.amount) > 0
+      && tx.date
+    );
+    if (!activeSubs.length || !unknowns.length) return [];
+
+    // Pre-mark (subKey, billingMonth) slots already occupied by recorded transactions.
+    const usedSubSlots = new Set();
+    const usedExistingIndices = new Set();
+    const subKeyOf = (sub, idx) => String(sub.id || `sub-${idx}`);
+    activeSubs.forEach((sub, subIdx) => {
+      const subAmount = toNumber(sub.amount);
+      const tolerance = Math.max(15, Math.round(subAmount * 0.03));
+      existingRecorded.forEach((tx, txIdx) => {
+        if (usedExistingIndices.has(txIdx) || !samePayment(sub, tx)) return;
+        const txAmount = toNumber(tx.gross_amount || tx.amount);
+        if (Math.abs(txAmount - subAmount) > tolerance) return;
+        for (const billingMonth of candidateBillingMonths(sub, tx.date)) {
+          const slot = `${subKeyOf(sub, subIdx)}:${billingMonth}`;
+          if (usedSubSlots.has(slot)) continue;
+          const expectedDate = expectedDateFor(sub, billingMonth);
+          const isExact = txAmount === subAmount;
+          const dateClose = daysApart(tx.date, expectedDate) <= 5;
+          const nameHit = titleMatches(tx.title, sub.title) || titleMatches(tx.invoice_data?.seller, sub.title);
+          if (isExact && String(tx.date).slice(0, 7) === billingMonth || dateClose || nameHit) {
+            usedSubSlots.add(slot);
+            usedExistingIndices.add(txIdx);
+            break;
+          }
+        }
+      });
+    });
+
+    const matches = [];
+    const matchedTxIndices = new Set();
+
+    const runPass = (exactOnly) => {
+      unknowns.forEach((tx, txIdx) => {
+        if (matchedTxIndices.has(txIdx)) return;
+        const txAmount = toNumber(tx.gross_amount || tx.amount);
+        let best = null;
+        activeSubs.forEach((sub, subIdx) => {
+          const subAmount = toNumber(sub.amount);
+          const diff = Math.abs(txAmount - subAmount);
+          const tolerance = Math.max(15, Math.round(subAmount * 0.03));
+          if (exactOnly ? diff !== 0 : diff > tolerance) return;
+          for (const billingMonth of candidateBillingMonths(sub, tx.date)) {
+            const slot = `${subKeyOf(sub, subIdx)}:${billingMonth}`;
+            if (usedSubSlots.has(slot)) continue;
+            const expectedDate = expectedDateFor(sub, billingMonth);
+            const dayDist = daysApart(tx.date, expectedDate);
+            const nameHit = titleMatches(tx.title, sub.title) || titleMatches(tx.invoice_data?.seller, sub.title);
+            if (dayDist > 5 && !nameHit) continue;
+            const score = (nameHit ? 0 : 1000) + diff * 10 + Math.min(dayDist, 30);
+            if (!best || score < best.score) {
+              best = { sub, slot, billingMonth, score };
+            }
+          }
+        });
+        if (best) {
+          matchedTxIndices.add(txIdx);
+          usedSubSlots.add(best.slot);
+          matches.push({
+            transaction: tx,
+            subscription: best.sub,
+            billingMonth: best.billingMonth,
+            payment: paymentForSub(best.sub)
+          });
+        }
+      });
+    };
+
+    runPass(true);
+    runPass(false);
+    return matches;
   }
 
   function createInstallmentSchedule(plan) {
@@ -444,6 +580,7 @@
     getAutopayFunding,
     getUnmatchedNonCardSubscriptions,
     isDateInCycle,
+    matchSubscriptionsToUnknownTransactions,
     summarizeBudget,
     toNumber
   };

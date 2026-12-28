@@ -70,9 +70,33 @@ window.LeftInvoiceUI = function ({
       (inv.amount !== null && inv.total > inv.amount && !inv.voided ? line("折讓", money(inv.total - inv.amount)) : "");
   }
 
+  function paymentTargetName(payment) {
+    if (!payment) return "";
+    if (payment.method === "credit_card") {
+      const card = (state.creditCards || []).find(c => c.id === payment.cardId);
+      return card ? (cardDisplayName ? cardDisplayName(card) : card.name) : "信用卡";
+    }
+    if (payment.method === "account") {
+      const account = (state.accounts || []).find(a => a.id === payment.accountId);
+      return account ? account.name : "帳戶";
+    }
+    return "現金";
+  }
+
   function renderStats() {
     const { invoices, total, unknown } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
     const unknownInvoices = invoices.filter(t => t.payment_method === "unknown" && Number(t.amount) > 0);
+    const subMatches = window.LeftBudget?.matchSubscriptionsToUnknownTransactions
+      ? window.LeftBudget.matchSubscriptionsToUnknownTransactions(state.subscriptions, unknownInvoices, state.accountBalanceTransactions)
+      : [];
+    const subAutoBox = subMatches.length ? `
+      <div class="invoice-batch-box" data-sub-auto-box>
+        <div class="invoice-batch-header">
+          <strong>偵測到 ${subMatches.length} 筆符合固定扣款</strong>
+        </div>
+        ${subMatches.map(m => `<p class="record-meta">${esc(m.transaction.date)} · ${money(m.transaction.amount)} → ${esc(paymentTargetName(m.payment))}（對應：${esc(m.subscription.title || "固定扣款")}）</p>`).join("")}
+        <button type="button" class="primary-button full-width" data-batch-auto-sub>一鍵套用固定扣款付款方式（${subMatches.length} 筆）</button>
+      </div>` : "";
     const batchBox = unknownInvoices.length ? `
       <div class="invoice-batch-box" data-batch-box>
         <div class="invoice-batch-header">
@@ -99,6 +123,7 @@ window.LeftInvoiceUI = function ({
     stats.innerHTML = line("當月總支出", money(total)) +
       `<p class="record-meta">按記帳日統計，代墊只計自己負擔的部分。</p>
       ${unknown ? `<p class="record-meta">含付款方式未知 ${money(unknown)}，已計入支出，尚未扣帳戶或增加卡費。</p>` : ""}
+      ${subAutoBox}
       ${batchBox}
       <h3>本月發票 · ${invoices.length} 張</h3>` +
       invoices.map(t => {
@@ -282,6 +307,24 @@ window.LeftInvoiceUI = function ({
       event.stopPropagation();
       return;
     }
+    if (event.target.matches("[data-batch-auto-sub]")) {
+      run(async user => {
+        if (user !== state.user?.id || !applyInvoicePayment || !window.LeftBudget?.matchSubscriptionsToUnknownTransactions) return;
+        const { invoices } = I.monthly(state.accountBalanceTransactions, month.value || currentMonth());
+        const unknownInvoices = invoices.filter(t => t.payment_method === "unknown" && Number(t.amount) > 0);
+        const subMatches = window.LeftBudget.matchSubscriptionsToUnknownTransactions(
+          state.subscriptions, unknownInvoices, state.accountBalanceTransactions
+        );
+        if (!subMatches.length) return;
+        message.textContent = `正在依固定扣款套用 ${subMatches.length} 筆付款方式…`;
+        for (const match of subMatches) {
+          await applyInvoicePayment([match.transaction], match.payment);
+        }
+        await refresh();
+        message.textContent = `已依固定扣款自動指定 ${subMatches.length} 筆發票的付款方式。`;
+      });
+      return;
+    }
     if (!event.target.matches("[data-batch-apply]")) return;
     run(async user => {
       if (user !== state.user?.id || !applyInvoicePayment) return;
@@ -346,14 +389,25 @@ window.LeftInvoiceUI = function ({
       return;
     }
     let paymentNote = "";
-    if (method !== "unknown" && insertedKeys.size && applyInvoicePayment) {
-      message.textContent = "正在套用預設付款方式…";
+    if (insertedKeys.size && applyInvoicePayment) {
       const latest = await ledgerRows("transactions");
       if (!latest.error && latest.data) {
         const targets = latest.data.filter(t => t.invoice_data && insertedKeys.has(t.invoice_data.key) && t.payment_method === "unknown");
-        if (targets.length) {
+        if (method !== "unknown" && targets.length) {
+          message.textContent = "正在套用預設付款方式…";
           await applyInvoicePayment(targets, { method, cardId, accountId });
           paymentNote = `，已套用付款方式 ${targets.length} 筆`;
+        } else if (method === "unknown" && targets.length && window.LeftBudget?.matchSubscriptionsToUnknownTransactions) {
+          const subMatches = window.LeftBudget.matchSubscriptionsToUnknownTransactions(
+            state.subscriptions, targets, latest.data
+          );
+          if (subMatches.length) {
+            message.textContent = "正在依固定扣款自動指定付款方式…";
+            for (const match of subMatches) {
+              await applyInvoicePayment([match.transaction], match.payment);
+            }
+            paymentNote = `，已依固定扣款自動指定 ${subMatches.length} 筆`;
+          }
         }
       }
     }

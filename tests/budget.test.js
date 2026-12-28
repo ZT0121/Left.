@@ -503,3 +503,26 @@ for (const [month, expected] of [["2026-08", 900], ["2026-09", 0], ["2026-11", 9
   console.log("non-card subscription deduplication checks passed");
 }
 
+// Auto-assigning unknown transactions from matching subscriptions (including 700 vs 690 foreign fee spread).
+{
+  const subs = [
+    { id: "sub-gpt", title: "ChatGPT", amount: 700, charge_day: 15, payment_method: "credit_card", credit_card_id: "card-cathay", is_active: true },
+    { id: "sub-gogo", title: "GOGORO", amount: 319, charge_day: 10, payment_method: "credit_card", credit_card_id: "card-taishin", is_active: true }
+  ];
+  const existing = [
+    { id: "tx-gogo", kind: "expense", date: "2026-12-10", title: "GOGORO", amount: 319, gross_amount: 319, payment_method: "credit_card", credit_card_id: "card-taishin" }
+  ];
+  const unknowns = [
+    { id: "tx-gpt", kind: "expense", date: "2026-12-19", title: "App Store 訂閱", amount: 690, gross_amount: 690, payment_method: "unknown" },
+    { id: "tx-dinner", kind: "expense", date: "2026-12-26", title: "火鍋", amount: 695, gross_amount: 695, payment_method: "unknown" },
+    { id: "tx-gogo-dup", kind: "expense", date: "2026-12-11", title: "雜費", amount: 319, gross_amount: 319, payment_method: "unknown" }
+  ];
+  const matches = budget.matchSubscriptionsToUnknownTransactions(subs, unknowns, existing);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].transaction.id, "tx-gpt");
+  assert.equal(matches[0].subscription.id, "sub-gpt");
+  assert.deepEqual(matches[0].payment, { method: "credit_card", cardId: "card-cathay", accountId: null });
+  console.log("subscription unknown-payment auto-match checks passed");
+}
+
+

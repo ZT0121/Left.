@@ -332,7 +332,7 @@
         if (usedChargeIndices.has(index)) return false;
         if (charge.card_id !== estimate.card_id || charge.statement_month !== statementMonth) return false;
         if (Math.abs(charge.amount - estimate.amount) > tolerance) return false;
-        return daysApart(charge.charge_date, estimate.charge_date) <= 3 || titleMatches(charge.title, estimate.title);
+        return daysApart(charge.charge_date, estimate.charge_date) <= 5 || titleMatches(charge.title, estimate.title);
       });
       if (matchIndex !== -1) {
         usedChargeIndices.add(matchIndex);
@@ -904,6 +904,41 @@
       state.recordBatch.active = false;
       state.recordBatch.auto = false;
       state.recordBatch.selectedIds.clear();
+    }
+    const subAutoBox = $("recordSubAutoBox");
+    if (subAutoBox) {
+      const unknownRows = filteredRows.filter((row) =>
+        row.activityKind === "transaction" && row.payment_method === "unknown" && row.batchEditable
+      );
+      const subMatches = window.LeftBudget?.matchSubscriptionsToUnknownTransactions
+        ? window.LeftBudget.matchSubscriptionsToUnknownTransactions(
+          state.subscriptions, unknownRows, state.accountBalanceTransactions
+        )
+        : [];
+      state.recordBatch.subMatches = subMatches;
+      if (subMatches.length) {
+        const targetLabel = (payment) => {
+          if (payment.method === "credit_card") {
+            const card = cardsById.get(payment.cardId);
+            return card ? cardDisplayName(card) : "信用卡";
+          }
+          if (payment.method === "account") {
+            return accountsById.get(payment.accountId)?.name || "帳戶";
+          }
+          return "現金";
+        };
+        subAutoBox.innerHTML = `
+          <div class="invoice-batch-header">
+            <strong>偵測到 ${subMatches.length} 筆符合固定扣款</strong>
+          </div>
+          ${subMatches.map((m) => `<p class="record-meta">${escapeHtml(m.transaction.date)} · ${money(m.transaction.amount)} → ${escapeHtml(targetLabel(m.payment))}（對應：${escapeHtml(m.subscription.title || "固定扣款")}）</p>`).join("")}
+          <button class="primary-button full-width" id="recordSubAutoApply" type="button">一鍵套用固定扣款付款方式（${subMatches.length} 筆）</button>
+        `;
+        subAutoBox.hidden = false;
+      } else {
+        subAutoBox.innerHTML = "";
+        subAutoBox.hidden = true;
+      }
     }
     updateRecordBatchUI();
 
@@ -4635,6 +4670,26 @@
       } catch (error) {
         showBatchError(error?.message || "無法更新付款方式");
         updateRecordBatchUI();
+      }
+    }));
+    $("recordSubAutoBox")?.addEventListener("click", wrap(async (event) => {
+      const btn = event.target.closest("#recordSubAutoApply");
+      if (!btn || btn.disabled) return;
+      const matches = state.recordBatch.subMatches || [];
+      if (!matches.length) return;
+      btn.disabled = true;
+      btn.textContent = "套用中…";
+      try {
+        for (const match of matches) {
+          await applyInvoicePayment([match.transaction], match.payment);
+        }
+        state.recordBatch.selectedIds.clear();
+        showToast(`已依固定扣款套用 ${matches.length} 筆付款方式`);
+        await refresh();
+      } catch (error) {
+        btn.disabled = false;
+        btn.textContent = `一鍵套用固定扣款付款方式（${matches.length} 筆）`;
+        showToast(error?.message || "無法自動套用付款方式");
       }
     }));
 
