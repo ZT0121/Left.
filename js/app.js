@@ -265,6 +265,15 @@
     const chargeMonths = [0, -1, -2].map((offset) =>
       formatDate(new Date(year, monthNumber - 1 + offset, 1)).slice(0, 7)
     );
+    const realCardCharges = (state.cardCharges || [])
+      .filter((charge) => (charge.source_type === "general" || charge.source_type === "advance") && charge.card_id && charge.charge_date)
+      .map((charge) => ({
+        card_id: charge.card_id,
+        statement_month: getCardClosingDate(charge.card_id, charge.charge_date).slice(0, 7),
+        amount: toNumber(charge.amount)
+      }));
+    const usedChargeIndices = new Set();
+
     return state.subscriptions
       .filter((row) => row.payment_method === "credit_card" && row.credit_card_id)
       .flatMap((row) => chargeMonths
@@ -283,7 +292,21 @@
             created_at: row.created_at || chargeDate
           };
         })
-        .filter((estimate) => estimate.charge_date.startsWith(month) || estimate.due_date >= `${month}-01`));
+        .filter((estimate) => estimate.charge_date.startsWith(month) || estimate.due_date >= `${month}-01`)
+        .filter((estimate) => {
+          const statementMonth = getCardClosingDate(estimate.card_id, estimate.charge_date).slice(0, 7);
+          const matchIndex = realCardCharges.findIndex((charge, index) => (
+            !usedChargeIndices.has(index)
+            && charge.card_id === estimate.card_id
+            && charge.statement_month === statementMonth
+            && charge.amount === estimate.amount
+          ));
+          if (matchIndex !== -1) {
+            usedChargeIndices.add(matchIndex);
+            return false;
+          }
+          return true;
+        }));
   }
 
   function getInstallmentStatementSchedule(plan) {
@@ -1511,6 +1534,12 @@
     if (!list) return;
     const cardsById = new Map(state.creditCards.map((card) => [card.id, card]));
     const accountsById = new Map(state.accounts.map((account) => [account.id, account]));
+    const month = currentMonth();
+    const unmatchedNonCard = new Set(
+      window.LeftBudget.getUnmatchedNonCardSubscriptions(state.subscriptions, state.transactions, month)
+        .map((row) => row.id)
+    );
+    const activeCardEstimateIds = new Set(getSubscriptionCardEstimateRows().map((row) => row.id));
     const rows = [...state.subscriptions]
       .sort((a, b) => Number(a.charge_month || 0) - Number(b.charge_month || 0)
         || Number(a.charge_day) - Number(b.charge_day)
@@ -1528,9 +1557,19 @@
       const scheduleText = (row.billing_cycle || "monthly") === "yearly"
         ? `每年 ${row.charge_month || "?"} 月 ${row.charge_day} 日`
         : row.billing_cycle === "quarterly"
-          ? `每 3 個月 · ${Array.from({ length: 12 }, (_, i) => i + 1).filter(month => (month - Number(row.charge_month) + 12) % 3 === 0).join("、")} 月 ${row.charge_day} 日`
+          ? `每 3 個月 · ${Array.from({ length: 12 }, (_, i) => i + 1).filter(m => (m - Number(row.charge_month) + 12) % 3 === 0).join("、")} 月 ${row.charge_day} 日`
           : `每月 ${row.charge_day} 日`;
-      const statusText = row.is_active === false ? "已停用" : "自動納入預估";
+      const isDueThisMonth = isSubscriptionDueInMonth(row, month);
+      const isMatchedThisMonth = isDueThisMonth && (
+        row.payment_method === "credit_card"
+          ? Boolean(row.credit_card_id) && !activeCardEstimateIds.has(`subscription:${row.id}:${month}`)
+          : !unmatchedNonCard.has(row.id)
+      );
+      const statusText = row.is_active === false
+        ? "已停用"
+        : isMatchedThisMonth
+          ? "本月已入帳（不重複預估）"
+          : "自動納入預估";
 
       return `
         <article class="record-item">

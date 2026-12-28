@@ -111,6 +111,35 @@
     return true;
   }
 
+  function getUnmatchedNonCardSubscriptions(subscriptions, transactions, currentMonth) {
+    const candidates = (transactions || []).filter((tx) =>
+      (tx.kind === "expense" || tx.kind === "advance")
+      && !tx.invoice_data?.voided
+      && String(tx.date || "").slice(0, 7) === currentMonth
+      && tx.payment_method === "cash"
+      && toNumber(tx.gross_amount || tx.amount) > 0
+    );
+    const used = new Set();
+    return (subscriptions || [])
+      .filter((row) => isSubscriptionDueInMonth(row, currentMonth))
+      .filter((row) => (row.payment_method || "cash") !== "credit_card")
+      .filter((sub) => {
+        const subAmount = toNumber(sub.amount);
+        if (subAmount <= 0) return false;
+        const matchIndex = candidates.findIndex((tx, index) => {
+          if (used.has(index)) return false;
+          if (toNumber(tx.gross_amount || tx.amount) !== subAmount) return false;
+          if (sub.account_id) return tx.account_id === sub.account_id;
+          return !tx.account_id;
+        });
+        if (matchIndex !== -1) {
+          used.add(matchIndex);
+          return false;
+        }
+        return true;
+      });
+  }
+
   function createInstallmentSchedule(plan) {
     const count = Math.max(1, Math.trunc(toNumber(plan.installment_count)));
     const totalWithFees = toNumber(plan.total_amount) + toNumber(plan.fee_total);
@@ -167,9 +196,7 @@
       .filter(row => row.kind !== "opening_card_bill" &&
         (!row.invoice_data || row.invoice_data.linked || !cycle.start_date || row.date >= cycle.start_date))
       .reduce((sum, row) => sum + toNumber(row.amount), 0) + toNumber(extra.spend);
-    const subscriptionEstimate = subscriptions
-      .filter((row) => isSubscriptionDueInMonth(row, currentMonth))
-      .filter((row) => (row.payment_method || "cash") !== "credit_card")
+    const subscriptionEstimate = getUnmatchedNonCardSubscriptions(subscriptions, transactions, currentMonth)
       .reduce((sum, row) => sum + toNumber(row.amount), 0);
     const pending = reimbursements
       .filter((row) => row.status === "pending")
@@ -374,6 +401,7 @@
     getRoundedMotherRequestTotal,
     getCardPaymentReminders,
     getAutopayFunding,
+    getUnmatchedNonCardSubscriptions,
     isDateInCycle,
     summarizeBudget,
     toNumber

@@ -483,3 +483,23 @@ for (const [month, expected] of [["2026-08", 900], ["2026-09", 0], ["2026-11", 9
   }, { today: `${month}-01`, currentMonth: month });
   assert.equal(result.subscriptionEstimate, expected, month);
 }
+
+// Recorded cash/account transactions deduplicate matching non-card subscriptions 1-to-1.
+{
+  const result = summarize({
+    subscriptions: [
+      { id: "sub-bank-1", title: "電信費", amount: 499, payment_method: "cash", account_id: "acc-1", is_active: true },
+      { id: "sub-bank-2", title: "第二筆499", amount: 499, payment_method: "cash", account_id: "acc-1", is_active: true },
+      { id: "sub-cash", title: "現金固定支出", amount: 300, payment_method: "cash", account_id: null, is_active: true },
+      { id: "sub-unpaid", title: "尚未指定付款方式", amount: 250, payment_method: "cash", account_id: "acc-1", is_active: true }
+    ],
+    transactions: [
+      { kind: "expense", date: "2026-08-12", amount: 499, gross_amount: 499, payment_method: "cash", account_id: "acc-1" },
+      { kind: "expense", date: "2026-08-15", amount: 300, gross_amount: 300, payment_method: "cash", account_id: null },
+      { kind: "expense", date: "2026-08-16", amount: 250, gross_amount: 250, payment_method: "unknown", account_id: null }
+    ]
+  });
+  assert.equal(result.subscriptionEstimate, 749);
+  console.log("non-card subscription deduplication checks passed");
+}
+

@@ -206,3 +206,37 @@ assert.equal(context.getSubscriptionCardEstimateRows().length, 0);
   assert.equal(c.getInstallmentPaymentState(plan,schedule).settled,true);
   console.log('settled installments allow missing earlier history and matured plans');
 }
+
+// Credit-card subscription estimates deduplicate 1-to-1 against recorded charges in the same statement month.
+{
+  const subCtx = {
+    state: {
+      creditCards: [{ id: 'cathay', closing_day: 10, payment_day: 26 }],
+      subscriptions: [
+        { id: 's1', title: 'Netflix', amount: 390, charge_day: 15, payment_method: 'credit_card', credit_card_id: 'cathay', is_active: true },
+        { id: 's2', title: 'Other 390', amount: 390, charge_day: 18, payment_method: 'credit_card', credit_card_id: 'cathay', is_active: true }
+      ],
+      cardCharges: [
+        { source_type: 'general', card_id: 'cathay', charge_date: '2026-12-16', amount: 390, status: 'pending' }
+      ]
+    },
+    currentMonth: () => '2026-12',
+    formatDate: context.formatDate,
+    parseLocalDate: context.parseLocalDate,
+    toNumber: Number
+  };
+  vm.createContext(subCtx);
+  vm.runInContext(functions, subCtx);
+  const decRows = subCtx.getSubscriptionCardEstimateRows().filter(r => r.id.endsWith(':2026-12'));
+  assert.equal(decRows.length, 1);
+  assert.equal(decRows[0].id, 'subscription:s2:2026-12');
+  // A second matching charge in the same statement month removes the second estimate too.
+  subCtx.state.cardCharges.push({ source_type: 'general', card_id: 'cathay', charge_date: '2026-12-20', amount: 390, status: 'pending' });
+  const decRowsAfter = subCtx.getSubscriptionCardEstimateRows().filter(r => r.id.endsWith(':2026-12'));
+  assert.equal(decRowsAfter.length, 0);
+  // Prior statement month (Nov -> closes 2026-12-10) is not affected by Dec 16/20 charges (close 2027-01-10).
+  const novRows = subCtx.getSubscriptionCardEstimateRows().filter(r => r.id.endsWith(':2026-11'));
+  assert.equal(novRows.length, 2);
+  console.log('credit-card subscription deduplication checks passed');
+}
+
