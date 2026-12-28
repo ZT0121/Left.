@@ -650,7 +650,15 @@
     if (bottomLineLabel) bottomLineLabel.textContent = summary.safeToSpend >= 0 ? "高於底線" : "低於底線";
     const safetyBreakdown = $("safetyBreakdown");
     if (safetyBreakdown) {
-      safetyBreakdown.textContent = `帳戶 ${money(summary.accountBalance)} - 未繳卡費 ${money(summary.cardDue)} - 固定扣款 ${money(summary.subscriptionEstimate)} - 未繳分期 ${money(summary.futureInstallmentBalance)} - 最低保留 ${money(state.cycle.minimum_savings)}`;
+      const breakdownParts = [
+        `帳戶 ${money(summary.accountBalance)}`,
+        `未繳卡費 ${money(summary.cardDueActual)}`,
+        summary.cardDueEstimate > 0 ? `下期預估 ${money(summary.cardDueEstimate)}` : "",
+        `固定扣款 ${money(summary.subscriptionEstimate)}`,
+        `未繳分期 ${money(summary.futureInstallmentBalance)}`,
+        `最低保留 ${money(state.cycle.minimum_savings)}`
+      ].filter(Boolean);
+      safetyBreakdown.textContent = breakdownParts.join(" - ");
     }
     const monthly = window.LeftInvoices.monthly(state.accountBalanceTransactions, currentMonth());
     $("spentAmount").textContent = money(monthly.total);
@@ -658,13 +666,13 @@
       ? `含付款方式未知 ${money(monthly.unknown)}，尚未扣帳` : "查看本月明細";
     $("pendingAmount").textContent = money(summary.pending);
     $("dailyAllowance").textContent = money(summary.accountBalance);
-    $("cardDueAmount").textContent = money(summary.cardDue);
+    $("cardDueAmount").textContent = money(summary.cardDueActual);
     const cardDueDetail = $("cardDueDetail");
     if (cardDueDetail) {
       const paidActual = state.cardCharges
         .filter((row) => isActualStatement(row) && row.status === "paid" && row.paid_at >= state.cycle.start_date && row.paid_at <= today())
         .reduce((sum, row) => sum + toNumber(row.amount), 0);
-      cardDueDetail.textContent = `本期已繳 ${money(paidActual)} · 預估未出帳 ${money(summary.cardDueEstimate)}`;
+      cardDueDetail.textContent = `本期已繳 ${money(paidActual)} · 下期預估 ${money(summary.cardDueEstimate)}`;
     }
     $("futureInstallmentAmount").textContent = money(summary.futureInstallmentBalance);
     $("cycleRange").textContent = `${state.cycle.start_date} 以來`;
