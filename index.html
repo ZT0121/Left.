@@ -7,10 +7,10 @@
   <link rel="icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png" sizes="64x64">
   <link rel="shortcut icon" href="./assets/branding/left-favicon-v2-64.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/branding/left-icon-v2-192.png">
-  <link rel="manifest" href="./manifest.json?v=20261228-05">
+  <link rel="manifest" href="./manifest.json?v=20261228-06">
   <meta name="theme-color" content="#f3f1ee">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="./css/style.css?v=20261228-05">
+  <link rel="stylesheet" href="./css/style.css?v=20261228-06">
 </head>
 <body>
   <main class="app-shell">
@@ -55,7 +55,7 @@
             const keys = await caches.keys();
             await Promise.all(keys.map((key) => caches.delete(key)));
           }
-          window.location.replace(`${window.location.pathname}?refresh=20261228-05`);
+          window.location.replace(`${window.location.pathname}?refresh=20261228-06`);
         });
       })();
     </script>
@@ -245,7 +245,8 @@
             付款方式
             <select id="expensePaymentMethod">
               <option value="credit_card" selected>信用卡</option>
-              <option value="cash">現金／轉帳</option>
+              <option value="cash">現金</option>
+              <option value="account">帳戶／轉帳</option>
             </select>
           </label>
           <label id="expenseCardLabel">
@@ -335,7 +336,8 @@
             付款方式
             <select id="advancePaymentMethod">
               <option value="credit_card" selected>信用卡</option>
-              <option value="cash">現金／轉帳</option>
+              <option value="cash">現金</option>
+              <option value="account">帳戶／轉帳</option>
             </select>
           </label>
           <label id="advanceCardLabel">
@@ -634,13 +636,14 @@
                 <select id="invoiceImportPaymentMethod">
                   <option value="unknown">保持付款方式未知（之後再指定）</option>
                   <option value="credit_card">信用卡</option>
-                  <option value="cash">現金／轉帳</option>
+                  <option value="cash">現金</option>
+                  <option value="account">帳戶／轉帳</option>
                 </select>
               </label>
               <label id="invoiceImportCardLabel" class="full-width" hidden>刷哪張信用卡
                 <select id="invoiceImportCardSelect"></select>
               </label>
-              <label id="invoiceImportAccountLabel" class="full-width" hidden>扣款帳戶（選填）
+              <label id="invoiceImportAccountLabel" class="full-width" hidden>扣款帳戶
                 <select id="invoiceImportAccountSelect"></select>
               </label>
             </div>
@@ -738,7 +741,7 @@
     </section>
 
     <div class="toast" id="toast" hidden></div>
-    <p class="app-version">v20261228-05</p>
+    <p class="app-version">v20261228-06</p>
   </main>
 
   <dialog id="autopayDialog" aria-labelledby="autopayDialogTitle">
@@ -781,16 +784,16 @@
     </form>
   </dialog>
 
-  <script src="./js/config.js?v=20261228-05"></script>
+  <script src="./js/config.js?v=20261228-06"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"></script>
   <script>
     if (!window.supabase) {
       document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.110.3/dist/umd/supabase.min.js"><\/script>');
     }
   </script>
-  <script src="./js/budget.js?v=20261228-05"></script>
-  <script src="./js/invoices.js?v=20261228-05"></script>
-  <script src="./js/invoice-ui.js?v=20261228-05"></script>
-  <script src="./js/app.js?v=20261228-05"></script>
+  <script src="./js/budget.js?v=20261228-06"></script>
+  <script src="./js/invoices.js?v=20261228-06"></script>
+  <script src="./js/invoice-ui.js?v=20261228-06"></script>
+  <script src="./js/app.js?v=20261228-06"></script>
 </body>
 </html>

@@ -395,7 +395,7 @@
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js?v=20261228-05")
+      navigator.serviceWorker.register("./sw.js?v=20261228-06")
         .then((registration) => {
           registration.update()
             .catch((error) => console.warn("Service worker update check failed", error));
@@ -1706,21 +1706,21 @@
   }
 
   function toggleCardFields() {
-    const expenseUsesCard = $("expensePaymentMethod")?.value === "credit_card";
-    const advanceUsesCard = $("advancePaymentMethod")?.value === "credit_card";
+    const expenseMode = $("expensePaymentMethod")?.value;
+    const advanceMode = $("advancePaymentMethod")?.value;
     const subscriptionUsesCard = $("subscriptionPaymentMethod")?.value === "credit_card";
     const subscriptionNeedsMonth = ["quarterly", "yearly"].includes($("subscriptionBillingCycle")?.value);
-    const editUsesCard = $("editPaymentMethod")?.value === "credit_card";
-    if ($("expenseCardLabel")) $("expenseCardLabel").hidden = !expenseUsesCard;
-    if ($("advanceCardLabel")) $("advanceCardLabel").hidden = !advanceUsesCard;
+    const editMode = $("editPaymentMethod")?.value;
+    if ($("expenseCardLabel")) $("expenseCardLabel").hidden = expenseMode !== "credit_card";
+    if ($("advanceCardLabel")) $("advanceCardLabel").hidden = advanceMode !== "credit_card";
     if ($("subscriptionCardLabel")) $("subscriptionCardLabel").hidden = !subscriptionUsesCard;
     if ($("subscriptionMonthLabel")) $("subscriptionMonthLabel").hidden = !subscriptionNeedsMonth;
     if ($("subscriptionMonth")) $("subscriptionMonth").required = subscriptionNeedsMonth;
-    if ($("editCardLabel")) $("editCardLabel").hidden = !editUsesCard;
-    if ($("expenseAccountLabel")) $("expenseAccountLabel").hidden = expenseUsesCard;
-    if ($("advanceAccountLabel")) $("advanceAccountLabel").hidden = advanceUsesCard;
+    if ($("editCardLabel")) $("editCardLabel").hidden = editMode !== "credit_card";
+    if ($("expenseAccountLabel")) $("expenseAccountLabel").hidden = expenseMode !== "account";
+    if ($("advanceAccountLabel")) $("advanceAccountLabel").hidden = advanceMode !== "account";
     if ($("subscriptionAccountLabel")) $("subscriptionAccountLabel").hidden = subscriptionUsesCard;
-    if ($("editAccountLabel")) $("editAccountLabel").hidden = $("editPaymentMethod")?.value !== "cash";
+    if ($("editAccountLabel")) $("editAccountLabel").hidden = editMode !== "account";
   }
 
   function requireCard(selectId) {
@@ -2326,9 +2326,10 @@
   async function addExpense(event) {
     event.preventDefault();
     const amount = toNumber($("expenseAmount").value);
-    const paymentMethod = $("expensePaymentMethod").value;
-    const cardId = paymentMethod === "credit_card" ? requireCard("expenseCardSelect") : null;
-    const accountId = paymentMethod === "credit_card" ? null : optionalAccount("expenseAccountSelect");
+    const paymentMode = $("expensePaymentMethod").value;
+    const paymentMethod = paymentMode === "credit_card" ? "credit_card" : "cash";
+    const cardId = paymentMode === "credit_card" ? requireCard("expenseCardSelect") : null;
+    const accountId = paymentMode === "account" ? optionalAccount("expenseAccountSelect") : null;
     const tx = await insertTransaction({
       kind: "expense",
       date: $("expenseDate").value,
@@ -2361,9 +2362,10 @@
     event.preventDefault();
     const split = getAdvanceSplitFromForm();
     const title = $("advanceTitle").value.trim() || "代墊";
-    const paymentMethod = $("advancePaymentMethod").value;
-    const cardId = paymentMethod === "credit_card" ? requireCard("advanceCardSelect") : null;
-    const accountId = paymentMethod === "credit_card" ? null : optionalAccount("advanceAccountSelect");
+    const paymentMode = $("advancePaymentMethod").value;
+    const paymentMethod = paymentMode === "credit_card" ? "credit_card" : "cash";
+    const cardId = paymentMode === "credit_card" ? requireCard("advanceCardSelect") : null;
+    const accountId = paymentMode === "account" ? optionalAccount("advanceAccountSelect") : null;
     const tx = await insertTransaction({
       kind: "advance",
       date: $("advanceDate").value,
@@ -3263,7 +3265,9 @@
     if (row.invoice_data) $("editTitle").removeAttribute("maxlength");
     else $("editTitle").maxLength = 80;
     $("editTitle").value = row.title || "";
-    $("editPaymentMethod").value = row.payment_method || "cash";
+    $("editPaymentMethod").value = row.payment_method === "cash" && row.account_id
+      ? "account"
+      : (row.payment_method || "cash");
     $("editPaymentMethod").disabled = !!row.invoice_data && Number(row.gross_amount) === 0;
     if (row.credit_card_id && $("editCardSelect")) $("editCardSelect").value = row.credit_card_id;
     if ($("editAccountSelect")) $("editAccountSelect").value = row.account_id || "";
@@ -3311,9 +3315,10 @@
     const amount = toNumber($("editAmount").value);
     const date = $("editDate").value;
     const title = $("editTitle").value.trim() || (existing.kind === "advance" ? "代墊" : "一般消費");
-    const paymentMethod = $("editPaymentMethod")?.value || existing.payment_method || "cash";
-    const cardId = paymentMethod === "credit_card" ? requireCard("editCardSelect") : null;
-    const accountId = paymentMethod === "cash" ? optionalAccount("editAccountSelect") : null;
+    const paymentMode = $("editPaymentMethod")?.value || existing.payment_method || "cash";
+    const paymentMethod = paymentMode === "account" ? "cash" : paymentMode;
+    const cardId = paymentMode === "credit_card" ? requireCard("editCardSelect") : null;
+    const accountId = paymentMode === "account" ? optionalAccount("editAccountSelect") : null;
     const grossAmount = existing.kind === "advance" ? Math.max(toNumber(existing.gross_amount), amount) : amount;
 
     const { error } = await client
@@ -3905,7 +3910,8 @@
       付款方式
       <select id="editPaymentMethod">
         <option value="unknown">付款方式未知</option>
-        <option value="cash">帳戶／現金</option>
+        <option value="cash">現金</option>
+        <option value="account">帳戶／轉帳</option>
         <option value="credit_card">信用卡</option>
       </select>
     `;
@@ -3992,16 +3998,17 @@
   }
 
   async function applyInvoicePayment(txRows, { method, cardId = null, accountId = null }) {
-    if (!["cash", "credit_card"].includes(method)) return;
+    if (!["cash", "account", "credit_card"].includes(method)) return;
     if (method === "credit_card" && !cardId) throw new Error("請選擇信用卡");
+    const dbMethod = method === "account" ? "cash" : method;
     for (const tx of txRows) {
       const amount = toNumber(tx.amount);
       const { error } = await client
         .from("transactions")
         .update({
-          payment_method: method,
+          payment_method: dbMethod,
           credit_card_id: method === "credit_card" ? cardId : null,
-          account_id: method === "cash" ? (accountId || null) : null
+          account_id: method === "account" ? (accountId || null) : null
         })
         .eq("id", tx.id)
         .eq("user_id", state.user.id);
@@ -4023,7 +4030,7 @@
           });
           if (chargeError) throw chargeError;
         }
-      } else if (method === "cash") {
+      } else if (dbMethod === "cash") {
         const { error: deleteError } = await client
           .from("credit_card_charges")
           .delete()

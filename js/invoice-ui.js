@@ -34,8 +34,9 @@ window.LeftInvoiceUI = function ({
 
   function accountOptions(selected = "") {
     const accounts = activeAccounts();
-    return ['<option value="">不指定帳戶</option>', ...accounts.map(a =>
-      `<option value="${esc(a.id)}" ${a.id === selected ? "selected" : ""}>${esc(a.name)}</option>`)].join("");
+    if (!accounts.length) return '<option value="">尚未建立帳戶</option>';
+    return accounts.map(a =>
+      `<option value="${esc(a.id)}" ${a.id === selected ? "selected" : ""}>${esc(a.name)}</option>`).join("");
   }
 
   function syncImportPaymentControls() {
@@ -46,7 +47,7 @@ window.LeftInvoiceUI = function ({
     if (importAccountSelect) importAccountSelect.innerHTML = accountOptions(prevAccount);
     const mode = importMethod.value;
     if (importCardLabel) importCardLabel.hidden = mode !== "credit_card";
-    if (importAccountLabel) importAccountLabel.hidden = mode !== "cash";
+    if (importAccountLabel) importAccountLabel.hidden = mode !== "account";
   }
 
   function paymentTag(t) {
@@ -56,7 +57,7 @@ window.LeftInvoiceUI = function ({
       return badge("existing", card ? (cardDisplayName ? cardDisplayName(card) : card.name) : "信用卡");
     }
     const account = (state.accounts || []).find(a => a.id === t.account_id);
-    return badge("existing", account ? account.name : "現金／轉帳");
+    return badge("existing", account ? account.name : "現金");
   }
 
   function detail(inv) {
@@ -82,13 +83,14 @@ window.LeftInvoiceUI = function ({
           <label class="full-width">付款方式
             <select data-batch-method>
               <option value="credit_card">信用卡</option>
-              <option value="cash">現金／轉帳</option>
+              <option value="cash">現金</option>
+              <option value="account">帳戶／轉帳</option>
             </select>
           </label>
           <label class="full-width" data-batch-card-wrap>刷哪張信用卡
             <select data-batch-card>${cardOptions()}</select>
           </label>
-          <label class="full-width" data-batch-account-wrap hidden>扣款帳戶（選填）
+          <label class="full-width" data-batch-account-wrap hidden>扣款帳戶
             <select data-batch-account>${accountOptions()}</select>
           </label>
         </div>
@@ -290,6 +292,10 @@ window.LeftInvoiceUI = function ({
         message.textContent = "請先到「信用卡與帳單」建立信用卡，才能指定為信用卡付款。";
         return;
       }
+      if (method === "account" && !accountId) {
+        message.textContent = "請先到「帳戶」建立帳戶，或改選「現金」。";
+        return;
+      }
       const ids = new Set([...stats.querySelectorAll("[data-batch-tx]:checked")].map(el => el.dataset.batchTx));
       const targets = state.accountBalanceTransactions.filter(t => ids.has(t.id));
       if (!targets.length) return;
@@ -306,7 +312,7 @@ window.LeftInvoiceUI = function ({
       const cardWrap = stats.querySelector("[data-batch-card-wrap]");
       const accWrap = stats.querySelector("[data-batch-account-wrap]");
       if (cardWrap) cardWrap.hidden = mode !== "credit_card";
-      if (accWrap) accWrap.hidden = mode !== "cash";
+      if (accWrap) accWrap.hidden = mode !== "account";
     }
     if (target.matches("[data-batch-all]")) {
       stats.querySelectorAll("[data-batch-tx]").forEach(box => { box.checked = target.checked; });
@@ -322,6 +328,10 @@ window.LeftInvoiceUI = function ({
     const accountId = importAccountSelect?.value || null;
     if (method === "credit_card" && !cardId) {
       message.textContent = "請先建立信用卡，或將預設付款方式改為「保持付款方式未知」。";
+      return;
+    }
+    if (method === "account" && !accountId) {
+      message.textContent = "請先建立帳戶，或將預設付款方式改為「現金」。";
       return;
     }
     const ops = entries.map(I.operation).filter(Boolean);
