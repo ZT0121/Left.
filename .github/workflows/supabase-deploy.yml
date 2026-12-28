@@ -1,0 +1,155 @@
+name: Deploy Supabase
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/migrations/**"
+      - "supabase/functions/send-reminders/**"
+      - ".github/workflows/supabase-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-deploy
+  cancel-in-progress: false
+
+env:
+  SUPABASE_PROJECT_REF: fexpgifaqrygwlhkvruv
+  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply pending SQL migrations
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const projectRef = process.env.SUPABASE_PROJECT_REF;
+          const token = process.env.SUPABASE_ACCESS_TOKEN;
+          if (!token) {
+            throw new Error("Missing SUPABASE_ACCESS_TOKEN secret");
+          }
+
+          async function runQuery(query) {
+            const res = await fetch(`https://api.supabase.com/v1/projects/${projectRef}/database/query`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ query }),
+            });
+            const text = await res.text();
+            if (!res.ok) {
+              throw new Error(`Supabase query failed (${res.status}): ${text}`);
+            }
+            return text ? JSON.parse(text) : [];
+          }
+
+          (async () => {
+            await runQuery(`
+              create schema if not exists supabase_migrations;
+              create table if not exists supabase_migrations.schema_migrations (
+                version text primary key,
+                statements text[],
+                name text
+              );
+            `);
+
+            const cols = await runQuery(`
+              select column_name
+              from information_schema.columns
+              where table_schema = 'supabase_migrations'
+                and table_name = 'schema_migrations';
+            `);
+            const hasNameCol = cols.some((c) => c.column_name === "name");
+
+            const appliedRows = await runQuery(
+              `select version from supabase_migrations.schema_migrations;`
+            );
+            const applied = new Set(appliedRows.map((r) => String(r.version)));
+
+            const migrationsDir = path.join(process.cwd(), "supabase", "migrations");
+            const files = fs.existsSync(migrationsDir)
+              ? fs.readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()
+              : [];
+
+            let newlyApplied = 0;
+            for (const file of files) {
+              const match = file.match(/^(\d+)_(.+)\.sql$/);
+              if (!match) {
+                console.log(`Skipping non-versioned file: ${file}`);
+                continue;
+              }
+              const [, version, name] = match;
+              if (applied.has(version)) {
+                console.log(`Already applied: ${file}`);
+                continue;
+              }
+              const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+              console.log(`Applying migration: ${file}`);
+              await runQuery(sql);
+
+              const safeVersion = version.replace(/'/g, "''");
+              const safeName = name.replace(/'/g, "''");
+              if (hasNameCol) {
+                await runQuery(`
+                  insert into supabase_migrations.schema_migrations (version, name)
+                  values ('${safeVersion}', '${safeName}')
+                  on conflict (version) do nothing;
+                `);
+              } else {
+                await runQuery(`
+                  insert into supabase_migrations.schema_migrations (version)
+                  values ('${safeVersion}')
+                  on conflict (version) do nothing;
+                `);
+              }
+              newlyApplied += 1;
+              console.log(`Applied: ${file}`);
+            }
+
+            console.log(`Migration summary: ${newlyApplied} applied, ${files.length} total files.`);
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy send-reminders Edge Function
+        run: |
+          VERIFY_JWT=$(node -e '
+            (async () => {
+              const res = await fetch(
+                `https://api.supabase.com/v1/projects/${process.env.SUPABASE_PROJECT_REF}/functions/send-reminders`,
+                { headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}` } }
+              );
+              if (res.ok) {
+                const fn = await res.json();
+                console.log(fn.verify_jwt === true ? "true" : "false");
+              } else {
+                console.log("false");
+              }
+            })();
+          ')
+          echo "Detected send-reminders verify_jwt=${VERIFY_JWT}"
+          if [ "${VERIFY_JWT}" = "true" ]; then
+            supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}"
+          else
+            supabase functions deploy send-reminders --project-ref "${SUPABASE_PROJECT_REF}" --no-verify-jwt
+          fi
