@@ -101,7 +101,10 @@ window.LeftInvoiceUI = function ({
       <div class="invoice-batch-box" data-batch-box>
         <div class="invoice-batch-header">
           <strong>批次指定付款方式（${unknownInvoices.length} 筆未知）</strong>
-          <label class="invoice-check"><input type="checkbox" data-batch-all checked>全選</label>
+          <div class="batch-select-actions">
+            <button type="button" class="secondary-button batch-select-button" data-batch-select-all disabled>全選</button>
+            <button type="button" class="secondary-button batch-select-button" data-batch-clear-all>取消全選</button>
+          </div>
         </div>
         <div class="form-grid">
           <label class="full-width">付款方式
@@ -148,8 +151,10 @@ window.LeftInvoiceUI = function ({
     const checked = boxes.filter(b => b.checked).length;
     btn.textContent = `套用至已勾選（${checked} 筆）`;
     btn.disabled = checked === 0;
-    const allBox = stats.querySelector("[data-batch-all]");
-    if (allBox) allBox.checked = boxes.length > 0 && checked === boxes.length;
+    const selectAllBtn = stats.querySelector("[data-batch-select-all]");
+    const clearAllBtn = stats.querySelector("[data-batch-clear-all]");
+    if (selectAllBtn) selectAllBtn.disabled = boxes.length === 0 || checked === boxes.length;
+    if (clearAllBtn) clearAllBtn.disabled = checked === 0;
   }
 
   function reset() {
@@ -307,6 +312,16 @@ window.LeftInvoiceUI = function ({
       event.stopPropagation();
       return;
     }
+    if (event.target.matches("[data-batch-select-all]")) {
+      stats.querySelectorAll("[data-batch-tx]").forEach(box => { box.checked = true; });
+      updateBatchButton();
+      return;
+    }
+    if (event.target.matches("[data-batch-clear-all]")) {
+      stats.querySelectorAll("[data-batch-tx]").forEach(box => { box.checked = false; });
+      updateBatchButton();
+      return;
+    }
     if (event.target.matches("[data-batch-auto-sub]")) {
       run(async user => {
         if (user !== state.user?.id || !applyInvoicePayment || !window.LeftBudget?.matchSubscriptionsToUnknownTransactions) return;
@@ -356,10 +371,6 @@ window.LeftInvoiceUI = function ({
       const accWrap = stats.querySelector("[data-batch-account-wrap]");
       if (cardWrap) cardWrap.hidden = mode !== "credit_card";
       if (accWrap) accWrap.hidden = mode !== "account";
-    }
-    if (target.matches("[data-batch-all]")) {
-      stats.querySelectorAll("[data-batch-tx]").forEach(box => { box.checked = target.checked; });
-      updateBatchButton();
     }
     if (target.matches("[data-batch-tx]")) updateBatchButton();
   });

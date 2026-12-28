@@ -779,7 +779,8 @@
     const summary = $("recordBatchSummary");
     const toggle = $("recordBatchToggle");
     const heading = $("recordBatchHeading");
-    const allBox = $("recordBatchAll");
+    const selectAllBtn = $("recordBatchSelectAll");
+    const clearAllBtn = $("recordBatchClearAll");
     const applyBtn = $("recordBatchApply");
     const message = $("recordBatchMessage");
     const typeFilter = $("recordTypeFilter")?.value || "all";
@@ -801,10 +802,8 @@
       }
     }
     if (heading) heading.textContent = `批次修改付款方式（已選 ${selectedCount} / ${total} 筆）`;
-    if (allBox) {
-      allBox.checked = total > 0 && selectedCount === total;
-      allBox.indeterminate = selectedCount > 0 && selectedCount < total;
-    }
+    if (selectAllBtn) selectAllBtn.disabled = total === 0 || selectedCount === total;
+    if (clearAllBtn) clearAllBtn.disabled = selectedCount === 0;
     if (applyBtn) {
       applyBtn.textContent = `套用至已勾選（${selectedCount} 筆）`;
       applyBtn.disabled = selectedCount === 0;
@@ -4640,8 +4639,7 @@
         msg.hidden = true;
       }
     });
-    $("recordBatchAll")?.addEventListener("change", (event) => {
-      const checked = event.target.checked;
+    const setAllRecordBatchSelected = (checked) => {
       state.recordBatch.editableRows.forEach((row) => {
         if (checked) state.recordBatch.selectedIds.add(row.id);
         else state.recordBatch.selectedIds.delete(row.id);
@@ -4651,7 +4649,9 @@
         box.closest("[data-record-batch-item]")?.classList.toggle("is-batch-selected", checked);
       });
       updateRecordBatchUI();
-    });
+    };
+    $("recordBatchSelectAll")?.addEventListener("click", () => setAllRecordBatchSelected(true));
+    $("recordBatchClearAll")?.addEventListener("click", () => setAllRecordBatchSelected(false));
     $("recordBatchApply")?.addEventListener("click", wrap(async () => {
       const msg = $("recordBatchMessage");
       const showBatchError = (text) => {

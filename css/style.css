@@ -1719,3 +1719,16 @@ dialog::backdrop {
   border-color: var(--accent);
   background: #fbf8f4;
 }
+.invoice-batch-header {
+  flex-wrap: wrap;
+}
+.batch-select-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.batch-select-button {
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
