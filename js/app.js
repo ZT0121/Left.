@@ -698,7 +698,7 @@
         activityMeta: row.invoice_data ? [
           row.invoice_data.number,
           row.invoice_data.voided ? "已作廢" : "",
-          row.payment_method === "unknown" ? "付款方式未知" : ""
+          row.payment_method === "unknown" && !row.invoice_data.voided ? "付款方式未知" : ""
         ].filter(Boolean).join(" · ") : "",
         activityDate: row.date,
         activityTitle: row.title || (row.kind === "advance" ? "代墊" : "一般支出"),
@@ -741,8 +741,12 @@
     const searchText = $("recordSearch")?.value.trim().toLocaleLowerCase("zh-Hant") || "";
     const typeFilter = $("recordTypeFilter")?.value || "all";
     const filteredRows = allRows.filter((row) => {
-      const matchesType = typeFilter === "all" || row.activityKind === typeFilter;
-      const searchable = `${row.activityTitle || ""} ${row.activityType || ""} ${row.activityMeta || ""}`.toLocaleLowerCase("zh-Hant");
+      const isUnknownPayment = row.activityKind === "transaction"
+        && row.payment_method === "unknown"
+        && !row.invoice_data?.voided;
+      const matchesType = typeFilter === "all"
+        || (typeFilter === "unknown_payment" ? isUnknownPayment : row.activityKind === typeFilter);
+      const searchable = `${row.activityTitle || ""} ${row.activityType || ""} ${row.activityMeta || ""} ${isUnknownPayment ? "付款方式未知" : ""}`.toLocaleLowerCase("zh-Hant");
       return matchesType && (!searchText || searchable.includes(searchText));
     });
 
@@ -781,7 +785,7 @@
         : row.activityKind;
       const badges = [
         `<span class="record-badge record-badge-${badgeKind}">${escapeHtml(row.activityType)}</span>`,
-        row.payment_method === "unknown" ? '<span class="record-badge record-badge-unknown">付款方式未知</span>' : ""
+        row.payment_method === "unknown" && !row.invoice_data?.voided ? '<span class="record-badge record-badge-unknown">付款方式未知</span>' : ""
       ].filter(Boolean).join("");
 
       const cleanMeta = row.invoice_data
