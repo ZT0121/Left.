@@ -69,7 +69,7 @@
   };
   const today = () => formatDate(new Date());
   const toNumber = window.LeftBudget.toNumber;
-  const supabaseUrl = String(config.url || "").replace(/\/+$/, "");
+
   const daysBetween = window.LeftBudget.daysBetween;
   const estimatedCardSources = new Set(["general", "advance", "installment", "subscription"]);
   const pushPublicKey = "BN6FJFRU6jNrwzJ_bhi9K-2TADOYFwIwEvahgezvjl8hs87n2DcWw_f8ts9ol0rtN7_YYDneDHubzB9ZCq3-mH8";
@@ -494,38 +494,9 @@
   function formatSupabaseFetchError(error) {
     const message = error?.message || "";
     if (/failed to fetch|networkerror|load failed/i.test(message)) {
-      return "無法連到 Supabase 專案。請確認 js/config.js 的 url 是 Dashboard 顯示的 Project URL，且專案沒有被暫停或刪除。";
+      return "暫時無法連線到 Supabase，請檢查網路後再試。";
     }
     return message;
-  }
-
-  async function checkSupabaseConnection() {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(`${supabaseUrl}/auth/v1/settings`, {
-        headers: { apikey: config.anonKey },
-        signal: controller.signal
-      });
-
-      if (response.status === 401 || response.status === 403) {
-        return "Supabase key 驗證失敗。請確認 js/config.js 使用的是 publishable/anon key，不是 service role key。";
-      }
-
-      if (!response.ok) {
-        return `Supabase 連線異常（HTTP ${response.status}）。請稍後再試，或到 Supabase Dashboard 檢查專案狀態。`;
-      }
-
-      return "";
-    } catch (error) {
-      console.error(error);
-      if (error?.name === "AbortError") {
-        return "連線等候過久。你仍可嘗試登入，或按上方重新載入。";
-      }
-      return formatSupabaseFetchError(error);
-    } finally {
-      window.clearTimeout(timeout);
-    }
   }
 
   function getDefaultNextPayDate() {
@@ -2548,20 +2519,6 @@
       return;
     }
 
-    const connectionError = await checkSupabaseConnection();
-    if (connectionError) {
-      setVisible("bootPanel", false);
-      showConfigWarning(
-        "Supabase 設定無法使用。",
-        '目前 <code>js/config.js</code> 有設定值，但專案網址或 key 無法連線。'
-      );
-      setVisible("authPanel", true);
-      setVisible("cyclePanel", false);
-      setVisible("dashboard", false);
-      $("authMessage").textContent = connectionError;
-      return;
-    }
-
     client.auth.onAuthStateChange((event) => {
       if (event !== "PASSWORD_RECOVERY") return;
       enterPasswordRecoveryMode();
@@ -4402,7 +4359,7 @@
       if (error) {
         $("authMessage").textContent = error.message === "Invalid login credentials"
           ? "登入失敗：Email 或密碼不正確。忘記密碼可以按下方重新設定。"
-          : `登入失敗：${error.message}`;
+          : `登入失敗：${formatSupabaseFetchError(error)}`;
         return;
       }
 
